@@ -13,7 +13,7 @@ function phone(store, network, runtime={}) {
   const label = {};
   const ctx = vm.createContext({
     Date, AbortSignal, URL, URLSearchParams, crypto:globalThis.crypto, Reservations:require('../reservations.js'),
-    location:{hostname:'weihnachtsmarkt-backen.vercel.app',hash:'#workspace=508dd1e5-3fb7-482c-9caf-7219d733ade7'},
+    location:{hostname:'weihnachtsmarkt-backen.vercel.app',hash:'#workspace=00000000-0000-4000-8000-000000000001'},
     document:{querySelector:()=>null}, navigator:{onLine:false}, addEventListener(){},
     setTimeout(){return 1}, clearTimeout(){}, fetch:(...args)=>network(...args),
     localStorage:{get length(){return store.size},key:i=>[...store.keys()][i],getItem:k=>store.get(k)??null,
@@ -23,7 +23,7 @@ function phone(store, network, runtime={}) {
   vm.runInContext(src+'\nconst $=()=>label;',ctx);
   return expr=>vm.runInContext(expr,ctx);
 }
-const stored = () => new Map([['wm_backen_active_year',String(year)],['wm_backen_year_'+year,JSON.stringify(backup)]]);
+const stored = () => new Map([['wm_backen_workspace_id','00000000-0000-4000-8000-000000000001'],['wm_backen_active_year',String(year)],['wm_backen_year_'+year,JSON.stringify(backup)]]);
 const add = (p,id) => p(`s.purchaseEntries.push({id:'${id}',buyerKey:'neutral',total:10});save()`);
 test('offline purchase survives restart; failed storage does not confirm or leave a phantom purchase',()=>{
   const data=stored(), p=phone(data);
@@ -286,4 +286,21 @@ test('purchase edit saved during a cloud read survives a concurrent remote delet
  assert.equal(saved.state.purchaseEntries[0].total,7);
  assert.equal(saved.state.purchaseEntries[0].receiptPhoto,'synthetic-photo-fixture');
  assert.equal(await phone(data,net)('syncYear(2026)'),'conflict');
+});
+
+test('untrusted links never switch a bound workspace; an unbound local journal stays offline',async()=>{
+ const mem=stored(),wrong='00000000-0000-4000-8000-000000000002';
+ const unexpected=()=>{throw new Error('Unexpected cloud request')};
+ const p=phone(mem,unexpected,{location:{hostname:'weihnachtsmarkt-backen.vercel.app',hash:'#workspace='+wrong}});
+ assert.equal(p('workspaceId()'),'00000000-0000-4000-8000-000000000001');
+ assert.equal(p('bindWorkspace('+JSON.stringify(wrong)+')'),'different');
+ assert.equal(mem.get('wm_backen_workspace_id'),'00000000-0000-4000-8000-000000000001');
+ mem.delete('wm_backen_workspace_id');
+ const unbound=phone(mem,unexpected,{navigator:{onLine:true}});
+ assert.equal(unbound('workspaceId()'),'');
+ assert.equal(unbound('bindWorkspace('+JSON.stringify(wrong)+')'),'unverified');
+ add(unbound,'retained-unbound');
+ await unbound('initCloud()');
+ assert.equal(unbound('readYearRecord(2026).pending.length'),1);
+ assert.equal(mem.has('wm_backen_workspace_id'),false);
 });
