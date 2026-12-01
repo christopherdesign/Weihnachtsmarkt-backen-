@@ -359,6 +359,11 @@ function cloudCandidate(local,remote,row,year,operations){
  }
  return candidate;
 }
+function deletedPurchaseConflicts(record,remote,ids){
+ const tombstones=remote?._sync?.tombstones?.purchaseEntries||{};
+ return ids.filter(id=>(record?.details?.[id]?.targets||[]).some(change=>
+   change.label==='Einkauf'&&Object.hasOwn(tombstones,change.id)&&record?.state?.purchaseEntries?.some(e=>e.id===change.id)));
+}
 async function syncYear(year,retryConflict=false){
  for(let attempt=0;attempt<4;attempt++){
    const stored=readYearRecord(year);
@@ -374,9 +379,7 @@ async function syncYear(year,retryConflict=false){
    if(!row&&stored?.cloudRevision)throw new Error('Bestätigtes Cloud-Jahr fehlt; lokaler Stand bleibt unverändert');
    if(!row&&(!local||isPristineLocalState(local))) {cloudStamps.set(year,'');return}
    const remote=row?normalizeState(row.data,year,row.data?._sync?.migratedAt||row.updated_at):null;
-   const purchaseTombstones=remote?._sync?.tombstones?.purchaseEntries||{};
-   const conflicts=pending.filter(id=>(stored?.details?.[id]?.targets||[]).some(change=>
-     change.label==='Einkauf'&&Object.hasOwn(purchaseTombstones,change.id)&&local?.purchaseEntries?.some(e=>e.id===change.id)));
+   const conflicts=deletedPurchaseConflicts(stored,remote,pending);
    if(conflicts.length){holdSyncConflict(year,'WM_PURCHASE_DELETED',conflicts);return 'conflict'}
    let merged;
    try{merged=cloudCandidate(local,remote,row,year,operations)}
@@ -409,10 +412,18 @@ async function syncYear(year,retryConflict=false){
    const concurrent=remaining.length>0;
    let next=merged, conflict=null;
    if(concurrent){
-     try{next=cloudCandidate(latest.state,merged,{data:merged,updated_at:acknowledged},year,remaining.map(id=>latest.details?.[id]?.operation).filter(Boolean))}
-     catch(error){
+     const deleted=deletedPurchaseConflicts(latest,merged,remaining);
+     if(deleted.length){
+       // An edit may have been saved after this sync started. Do not silently
+       // discard it when the incoming snapshot contains a purchase tombstone.
        next=latest.state;
-       conflict={code:'WM_STOCK_STALE_RESERVATION',ids:[error.reservationOperation],cause:error.message,at:nowIso()};
+       conflict={code:'WM_PURCHASE_DELETED',ids:deleted,at:nowIso()};
+     }else{
+       try{next=cloudCandidate(latest.state,merged,{data:merged,updated_at:acknowledged},year,remaining.map(id=>latest.details?.[id]?.operation).filter(Boolean))}
+       catch(error){
+         next=latest.state;
+         conflict={code:'WM_STOCK_STALE_RESERVATION',ids:[error.reservationOperation],cause:error.message,at:nowIso()};
+       }
      }
    }
    if(concurrent&&latest.state._sync?.lastLocalChange)next._sync.lastLocalChange=latest.state._sync.lastLocalChange;
