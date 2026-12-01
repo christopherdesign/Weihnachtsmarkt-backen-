@@ -284,6 +284,19 @@ async function cloudRequest(path,options={}){
  updateDeviceDiagnostics({lastContactAt:nowIso()});return data;
 }
 function newerStamp(a,b){return String(a||'')>=String(b||'')?a:b}
+const productionKinds=['cookie','horn','mixed'];
+function productionHistoryTotal(state,kind){
+ return (state?.productionEntries||[]).reduce((sum,entry)=>sum+n(entry[kind+'Qty']),0);
+}
+function productionOffset(state,kind){
+ return n(state?.production?.[kind])-productionHistoryTotal(state,kind);
+}
+function productionOffsetsDiffer(a,b){
+ return !!a&&!!b&&productionKinds.some(k=>productionOffset(a,k)!==productionOffset(b,k));
+}
+function pendingProductionIds(record,ids){
+ return ids.filter(id=>(record?.details?.[id]?.targets||[]).some(t=>t.label==='Produktion'));
+}
 function mergeStates(localRaw,cloudRaw,year,cloudStamp){
  const local=normalizeState(localRaw,year,localRaw?._sync?.migratedAt);
  const remote=normalizeState(cloudRaw,year,cloudRaw?._sync?.migratedAt||cloudStamp);
@@ -309,6 +322,14 @@ function mergeStates(localRaw,cloudRaw,year,cloudStamp){
    setPath(merged,kind,[...items.values()].filter(item=>kind==='purchaseEntries'?!Object.hasOwn(tomb,item.id):String(tomb[item.id]||'')<String(item._updatedAt||'')));
    merged._sync.tombstones[kind]=tomb;
  });
+ // Production totals must follow the union of the unique batch records,
+ // not just the most recent scalar counter. Preserve any identical legacy
+ // offset; never silently repair an existing historical discrepancy.
+ for(const k of productionKinds){
+   const offset=productionOffset(local,k);
+   const total=productionHistoryTotal(merged,k)+offset;
+   if(offset===productionOffset(remote,k)&&Number.isSafeInteger(total)&&total>=0)merged.production[k]=total;
+ }
  merged._sync.schema=2;
  merged._sync.deviceId=[local._sync.deviceId,remote._sync.deviceId].filter(Boolean).sort()[0]||deviceId();
  merged._sync.migratedAt=[local._sync.migratedAt,remote._sync.migratedAt].filter(Boolean).sort()[0]||nowIso();
@@ -350,6 +371,7 @@ function requestBackgroundRender(){
  if(!globalThis.formRenderGuard?.defer())render();
 }
 const stockConflictHelp={
+ WM_PRODUCTION_HISTORY_MISMATCH:'Die Gesamtproduktion und die Produktionshistorie weichen zwischen den Geräten ab. Lokale Buchung sichern und beide Bestände prüfen; keine automatische Bestandskorrektur.',
  WM_PURCHASE_DELETED:'Ein auf diesem Handy bearbeiteter Einkauf wurde auf einem anderen Gerät gelöscht. Lokale Änderung exportieren und vor einer Korrektur prüfen. Der gelöschte Eintrag wird nicht wiederhergestellt.',
  WM_STOCK_INSUFFICIENT:'Freien Bestand prüfen. Verkauf, offene Reservierungsmenge oder Produktionskorrektur an den verfügbaren Bestand anpassen.',
  WM_STOCK_STALE_RESERVATION:'Die Reservierung wurde auf einem anderen Gerät geändert. Mit dem aktuellen Stand abgleichen.',
@@ -396,6 +418,10 @@ async function syncYear(year,retryConflict=false){
    if(!row&&stored?.cloudRevision)throw new Error('Bestätigtes Cloud-Jahr fehlt; lokaler Stand bleibt unverändert');
    if(!row&&(!local||isPristineLocalState(local))) {cloudStamps.set(year,'');return}
    const remote=row?normalizeState(row.data,year,row.data?._sync?.migratedAt||row.updated_at):null;
+   const productionIds=pendingProductionIds(stored,pending);
+   if(productionIds.length&&productionOffsetsDiffer(local,remote)){
+     holdSyncConflict(year,'WM_PRODUCTION_HISTORY_MISMATCH',productionIds);return 'conflict';
+   }
    const conflicts=deletedPurchaseConflicts(stored,remote,pending);
    if(conflicts.length){holdSyncConflict(year,'WM_PURCHASE_DELETED',conflicts);return 'conflict'}
    let merged;
@@ -429,8 +455,12 @@ async function syncYear(year,retryConflict=false){
    const concurrent=remaining.length>0;
    let next=merged, conflict=null;
    if(concurrent){
+     const productionIds=pendingProductionIds(latest,remaining);
      const deleted=deletedPurchaseConflicts(latest,merged,remaining);
-     if(deleted.length){
+     if(productionIds.length&&productionOffsetsDiffer(latest.state,merged)){
+       next=latest.state;
+       conflict={code:'WM_PRODUCTION_HISTORY_MISMATCH',ids:productionIds,at:nowIso()};
+     }else if(deleted.length){
        // An edit may have been saved after this sync started. Do not silently
        // discard it when the incoming snapshot contains a purchase tombstone.
        next=latest.state;
