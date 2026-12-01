@@ -323,7 +323,7 @@ $('productionHistory').onclick=e=>{
  const id=saveId||deleteId,entry=(s.productionEntries||[]).find(x=>x.id===id),editor=e.target.closest('.production-entry-edit');
  if(!entry||editor?.dataset.recordVersion!==(entry._updatedAt||''))return alert('Der Produktionseintrag wurde auf einem anderen Gerät geändert. Bitte den Entwurf prüfen und die Seite neu öffnen.');
  const old=productionEntryValues(entry),sold=stockTotals().sold;
- const reserved=!IS_PRODUCTION_DEPLOYMENT&&globalThis.Reservations?Reservations.openTotals(s):{cookie:0,horn:0,mixed:0};
+ const reserved=globalThis.Reservations?Reservations.openTotals(s):{cookie:0,horn:0,mixed:0};
  const wouldUndercut=totals=>['cookie','horn','mixed'].some(k=>totals[k]<sold[k]+reserved[k]);
  if(saveId){
    const form=e.target.closest('.production-entry-edit'),field=name=>form?.querySelector('[data-production-field="'+name+'"]'),next=productionEntryValues({cookieQty:field('cookie')?.value,hornQty:field('horn')?.value,mixedQty:field('mixed')?.value});

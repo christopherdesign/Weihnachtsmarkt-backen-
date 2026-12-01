@@ -400,3 +400,18 @@ test('passwordless enrollment: no automatic account or cloud writes, explicit ap
  })()`);
  assert.deepEqual(JSON.parse(result),{signups:1,refreshes:1,refused:2,first:'10000000-0000-4000-8000-000000000001',last:'10000000-0000-4000-8000-000000000001',token:'next-access',exportable:false});
 });
+
+test('staged release: unregistered device retains legacy sync without an automatic signup',async()=>{
+ const mem=stored();
+ const calls=[];
+ const p=phone(mem,async(url,options)=>{
+   calls.push({path:new URL(url).pathname,auth:options.headers.Authorization});
+   return {ok:true,text:async()=>JSON.stringify([])};
+ },{noAuthFixture:true});
+ assert.equal(p('reservationsWritable()'),false);
+ await p("cloudRequest('app_state?select=updated_at')");
+ assert.equal(calls.length,1);
+ assert.equal(calls[0].path,'/rest/v1/app_state');
+ assert.equal(calls[0].auth,p("'Bearer '+SUPABASE_KEY"));
+ assert.equal(mem.has('wm_device_auth_session_v1'),false);
+});

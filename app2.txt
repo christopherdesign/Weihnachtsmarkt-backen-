@@ -44,7 +44,7 @@ function fillSaleDates(){
 }
 function stockTotals(){
  const sold=saleTotals();
- const open=!IS_PRODUCTION_DEPLOYMENT&&globalThis.Reservations?Reservations.openTotals(s):{cookie:0,horn:0,mixed:0};
+ const open=globalThis.Reservations?Reservations.openTotals(s):{cookie:0,horn:0,mixed:0};
  return {
    cookie:n(s.production?.cookie)-sold.cookie-open.cookie,
    horn:n(s.production?.horn)-sold.horn-open.horn,

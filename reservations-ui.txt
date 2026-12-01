@@ -33,17 +33,18 @@
  globalThis.refreshSyncConflicts();
 }
 
-// Deliberately preview-only until server-side stock invariants and the release gate are verified.
-if(!IS_PRODUCTION_DEPLOYMENT&&globalThis.Reservations){
+// Render the reservation UI everywhere, but never accept customer details while the legacy public access remains.
+if(globalThis.Reservations){
  const card=document.createElement('div');
  card.className='card';
- card.innerHTML='<h2>Reservierungen und Teilabholungen</h2><p class="note">Vorschau: Testdaten bleiben auf diesem Gerät.</p><form id="reserveCreate"></form><div id="reserveList"></div><p id="reserveMessage" role="status"></p>';
+ card.innerHTML='<h2>Reservierungen und Teilabholungen</h2><p class="note" id="reserveGateNote"></p><form id="reserveCreate"></form><div id="reserveList"></div><p id="reserveMessage" role="status"></p>';
  document.querySelector('#sales .grid').append(card);
  const captions={cookie:'Kekse',horn:'Hörnchen',mixed:'½/½'};
  const fields=(q={},max={})=>'<div class="row">'+Reservations.products.map(k=>'<label class="c4 sm12">'+captions[k]+'<input type="number" min="0" step="1" name="'+k+'" value="'+(q[k]||0)+'" '+(max[k]===undefined?'':'max="'+max[k]+'"')+' required></label>').join('')+'</div>';
  const quantities=form=>Object.fromEntries(Reservations.products.map(k=>[k,Number(form.elements[k].value)]));
  const message=t=>{$('reserveMessage').textContent=t};
  function run(cmd){
+   if(!reservationsWritable()){message('Reservierungen sind bis zur sicheren Geräteumstellung schreibgeschützt.');return false}
    try{
      const operation={id:makeId('reservation-op'),at:nowIso(),...cmd};
      const next=Reservations.apply(s,operation);
@@ -62,6 +63,9 @@ if(!IS_PRODUCTION_DEPLOYMENT&&globalThis.Reservations){
    }
  };
  function renderReservations(){
+   const writable=reservationsWritable();
+   $('reserveGateNote').textContent=!IS_PRODUCTION_DEPLOYMENT?'Vorschau: Testdaten bleiben auf diesem Gerät.':writable?'Reservierungen werden mit Bestandsschutz abgeglichen.':'Reservierungen sind sichtbar, neue Kundendaten und Änderungen bleiben bis zur sicheren Zugriffsumstellung gesperrt.';
+   $('reserveCreate').hidden=!writable;
    const list=$('reserveList');
    list.innerHTML='';
    for(const record of s.reservations||[]){
@@ -116,6 +120,7 @@ if(!IS_PRODUCTION_DEPLOYMENT&&globalThis.Reservations){
        audit.append(row);
      }
      item.append(audit);
+     if(!writable)for(const control of item.querySelectorAll('button,input,textarea,select'))control.disabled=true;
      list.append(item);
    }
  }

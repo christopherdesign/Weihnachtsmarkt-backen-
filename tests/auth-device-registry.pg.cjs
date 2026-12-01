@@ -52,3 +52,37 @@ test('authenticated membership and device registry isolate all workspaces and fo
   assert.deepEqual((await db.query('select workspace_id::text as w from public.app_state')).rows,[{w:other}]);
  }finally{await db.close()}
 });
+
+test('staged coexistence: member-only authenticated route, legacy sync preserved, reservation writes blocked until private cutover',async()=>{
+ const db=new PGlite();
+ try{
+  await db.exec(`create role anon;create role authenticated;create role service_role;create schema auth;
+    create table auth.users(id uuid primary key);
+    create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
+    grant usage on schema auth to anon,authenticated;
+    create table public.app_state(workspace_id uuid,year int,data jsonb not null,updated_at timestamptz not null default now(),primary key(workspace_id,year));
+    alter table public.app_state enable row level security;
+    grant select,insert,update on public.app_state to anon,authenticated;
+    create policy test_workspace on public.app_state for all to anon,authenticated using(workspace_id::text=current_setting('wm.test_workspace')) with check(workspace_id::text=current_setting('wm.test_workspace'));`);
+  for(const u of users.slice(0,2))await db.query('insert into auth.users values($1)',[u]);
+  await db.exec(read('v10.5.6-auth-device-registry.sql'));
+  await db.query('insert into public.wm_workspace_members values($1,$2)',[workspace,users[0]]);
+  await db.exec(read('issue-5-stock-guard.sql').replace('__WM_WORKSPACE_UUID__',workspace));
+  await db.exec(read('v10.5.6-staged-compat.sql').replace('__WM_WORKSPACE_UUID__',workspace));
+  const initial={production:{cookie:2,horn:0,mixed:0},saleEntries:[]};
+  await db.query('insert into public.app_state(workspace_id,year,data) values($1,2026,$2)',[workspace,initial]);
+  const reservation={id:'synthetic',name:'Test',open:{cookie:1,horn:0,mixed:0},audit:[],pickups:[]};
+  const patch=data=>db.query('update public.app_state set data=$1 where year=2026 returning data',[data]);
+  await db.exec("set role anon;set wm.test_workspace='"+workspace+"'");
+  const updated={...initial,purchaseEntries:[{id:'legacy',total:3}]};
+  assert.equal((await patch(updated)).affectedRows,1);
+  await assert.rejects(patch({...updated,reservations:[reservation]}),/WM_RESERVATIONS_LEGACY_LOCK/);
+  const asUser=async uid=>{await db.exec('reset role;set role authenticated');await db.query("select set_config('request.jwt.claim.sub',$1,false)",[uid])};
+  await asUser(users[1]);assert.equal((await db.query('select * from public.app_state')).rows.length,0);
+  assert.equal((await patch(initial)).affectedRows,0);
+  await asUser(users[0]);assert.equal((await db.query('select * from public.app_state')).rows.length,1);
+  assert.equal((await patch({...updated,reservations:[]})).affectedRows,1);
+  await assert.rejects(patch({...updated,reservations:[reservation]}),/WM_RESERVATIONS_LEGACY_LOCK/);
+  await assert.rejects(patch({...updated,reservations:[],saleEntries:[{id:'over',cookieQty:3}]}),/WM_STOCK_INSUFFICIENT/);
+ }finally{await db.close()}
+});
