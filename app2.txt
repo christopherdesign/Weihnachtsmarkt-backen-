@@ -135,15 +135,24 @@ function renderPurchaseDraft(){
    name.textContent='Noch kein Bon-Foto ausgewählt';remove.hidden=true;
  }
 }
+let purchaseHistoryView=null;
 function renderPurchaseHistory(){
  const box=$('purchaseHistory');if(!box)return;
  const entries=[...(s.purchaseEntries||[])].sort((a,b)=>(b.createdAt||b.date||'').localeCompare(a.createdAt||a.date||''));
+ // Keep the existing controls and receipt image nodes when only another
+ // section changed. Compare receipt strings separately, not inside the
+ // serialized view signature (large photos need not be copied on each render).
+ const signature=JSON.stringify([s.year,s.family1,s.family2,entries.map(({receiptPhoto,...entry})=>entry)]);
+ const photos=entries.map(e=>e.receiptPhoto);
+ if(purchaseHistoryView?.box===box&&purchaseHistoryView.signature===signature&&photos.length===purchaseHistoryView.photos.length&&photos.every((photo,i)=>photo===purchaseHistoryView.photos[i])){
+   renderPurchaseDraft();return;
+ }
  const itemCount=entries.filter(e=>!isSettlement(e)).reduce((sum,e)=>sum+(e.items||[]).reduce((q,item)=>q+Math.max(0,Math.round(n(item.qty))),0),0);
  if($('purchaseEntryCount'))$('purchaseEntryCount').textContent=entries.filter(e=>!isSettlement(e)).length+' Einkäufe · '+entries.filter(isSettlement).length+' Ausgleiche · '+itemCount+' Artikel';
  box.innerHTML=entries.length?entries.map(e=>{
    const lines=(e.items||[]).map(item=>`<div class="purchase-line"><span>${Math.max(0,Math.round(n(item.qty)))} × ${esc(item.name||'Artikel')}</span><strong>${eur(n(item.total))}</strong></div>`).join('');
    const receiptUrl=safeReceiptUrl(e.receiptPhoto);
-   const photo=receiptUrl?`<a class="receipt-link" href="${receiptUrl}" target="_blank" rel="noopener"><img src="${receiptUrl}" alt="Bonfoto"><span>Bon vergrößern</span></a>`:'<div class="muted">Kein Bonfoto hinterlegt</div>';
+   const photo=receiptUrl?`<a class="receipt-link" href="${receiptUrl}" target="_blank" rel="noopener"><img src="${receiptUrl}" alt="Bonfoto" loading="lazy" decoding="async"><span>Bon vergrößern</span></a>`:'<div class="muted">Kein Bonfoto hinterlegt</div>';
    const selected=(value,wanted)=>value===wanted?' selected':'';
    const party=purchasePartyKey(e),kind=isSettlement(e)?e.settlementFrom:'expense';
    const fields=(e.items||[]).map((item,i)=>`<div class="row" data-purchase-line="${i}"><div class="c6 sm12"><label>Artikel</label><input data-line-field="name" required maxlength="150" value="${esc(item.name||'Artikel')}"></div><div class="c3 sm6"><label>Menge</label><input data-line-field="qty" type="number" min="1" step="1" required value="${esc(item.qty)}"></div><div class="c3 sm6"><label>Einzelpreis (€)</label><input data-line-field="price" type="number" min="0" step="0.01" required value="${moneyCents(item.unitPrice)/100}"></div></div>`).join('');
@@ -161,6 +170,7 @@ function renderPurchaseHistory(){
     <div class="purchase-proof"><div>${lines||'<div class="muted">Keine Artikel im Nachweis</div>'}<div class="sep"></div><strong>Gesamt: ${eur(e.total)}</strong></div>${photo}</div>
    ${edit}</article>`;
  }).join(''):'<div class="muted">Noch kein Einkauf gespeichert. Markiere gekaufte Artikel, füge bei Bedarf ein Bonfoto hinzu und tippe auf „Einkauf speichern“.</div>';
+ purchaseHistoryView={box,signature,photos};
  renderPurchaseDraft();
 }
 function drawBarChart(canvas, labels, values){

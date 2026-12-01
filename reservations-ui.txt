@@ -36,9 +36,10 @@
 // Render the reservation UI everywhere, but never accept customer details while the legacy public access remains.
 if(globalThis.Reservations){
  const card=document.createElement('div');
- card.className='card';
+ card.className='card';card.id='reservationsCard';
  card.innerHTML='<h2>Reservierungen und Teilabholungen</h2><p class="note" id="reserveGateNote"></p><form id="reserveCreate"></form><div id="reserveList"></div><p id="reserveMessage" role="status"></p>';
- document.querySelector('#sales .grid').append(card);
+ const salesGrid=document.querySelector('#sales .grid');
+ salesGrid.insertBefore(card,salesGrid.children[1]||null);
  const captions={cookie:'Kekse',horn:'Hörnchen',mixed:'½/½'};
  const fields=(q={},max={})=>'<div class="row">'+Reservations.products.map(k=>'<label class="c4 sm12">'+captions[k]+'<input type="number" min="0" step="1" name="'+k+'" value="'+(q[k]||0)+'" '+(max[k]===undefined?'':'max="'+max[k]+'"')+' required></label>').join('')+'</div>';
  const quantities=form=>Object.fromEntries(Reservations.products.map(k=>[k,Number(form.elements[k].value)]));
@@ -68,6 +69,7 @@ if(globalThis.Reservations){
    $('reserveCreate').hidden=!writable;
    const list=$('reserveList');
    list.innerHTML='';
+   if(!(s.reservations||[]).length){const empty=document.createElement('p');empty.className='muted';empty.textContent='Noch keine Reservierungen vorhanden.';list.append(empty)}
    for(const record of s.reservations||[]){
      const item=document.createElement('article');
      item.className='card';
