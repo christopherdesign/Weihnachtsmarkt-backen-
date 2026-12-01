@@ -13,7 +13,7 @@ const nextPath = '/mobile-releases/10.5.6/index.html';
 const legacyPath = '/mobile-releases/10.5.5/index.html';
 const setupPath = '/mobile-releases/10.5.6-setup/index.html';
 const released = JSON.parse(readFileSync(join(root,'mobile-release.json'),'utf8'));
-const previousPath = released.version==='10.5.6-setup'?setupPath:legacyPath;
+const previousPath = ['10.5.6-setup','10.5.6-transition'].includes(released.version)?setupPath:legacyPath;
 const authKey='wm_device_auth_session_v1';
 const authFixture=JSON.stringify({userId:'10000000-0000-4000-8000-000000000001',accessToken:'synthetic-access',refreshToken:'synthetic-refresh',expiresAt:Date.now()+3600000});
 const year = new Date().getFullYear();
@@ -25,10 +25,12 @@ const currentState = JSON.stringify({year, production:{cookie:2,horn:0,mixed:0},
 const pendingJournal = JSON.stringify({state:{year:year-1,production:{cookie:1},purchaseEntries:[{id:'old-local',total:2}]},
   pending:['old-offline'],details:{'old-offline':{at:String(year-1)+'-11-01'}}});
 
-test('packaged 10.5.6 assets are complete and its test manifest does not replace the release channel', () => {
+test('packaged 10.5.6 assets and staged release manifest match the verified source', () => {
   const production = JSON.parse(readFileSync(join(root,'mobile-release.json'),'utf8'));
-  assert.ok(['10.5.5','10.5.6-setup'].includes(production.version));
-  assert.equal(production.path,previousPath);
+  assert.equal(production.version,'10.5.6-transition');
+  assert.equal(production.path,'/mobile-releases/10.5.6-transition/index.html');
+  assert.equal(production.nativeVersion,10501);
+  for(const name of assets)assert.deepEqual(readFileSync(join(root,'mobile-releases/10.5.6-transition',name)),readFileSync(join(root,name)),name);
   for(const name of assets)assert.deepEqual(readFileSync(join(root,'mobile-releases/10.5.6',name)),readFileSync(join(root,name)),name);
 });
 
@@ -49,7 +51,7 @@ test('actual released predecessor to packaged 10.5.6 retains years, receipts, pe
         return route.abort(); // Network fault. No request leaves the browser.
       }
       if (u.pathname === '/mobile-release.json')
-        return route.fulfill({json:{version:allowCandidate?'10.5.6':released.version,path:allowCandidate?nextPath:previousPath,nativeVersion:10501}});
+        return route.fulfill({json:{version:allowCandidate?'10.5.6':'10.5.6-setup',path:allowCandidate?nextPath:previousPath,nativeVersion:10501}});
       const asset=u.pathname.match(/^\/mobile-releases\/(10\.5\.(?:5|6|6-setup))\/([a-zA-Z0-9.-]+)$/);
       if (!asset||(!assets.has(asset[2])&&!(asset[1]==='10.5.6-setup'&&asset[2]==='setup-device.js')))return route.abort();
       const file=asset[2],path=join(root,'mobile-releases',asset[1],file);
