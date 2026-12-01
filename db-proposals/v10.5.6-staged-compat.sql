@@ -16,7 +16,7 @@ begin
  end if;
  -- An old client need not serialize an empty reservations array. Normalize it
  -- before the stock trigger, but never reconstruct or remove an actual reservation.
- if tg_op='UPDATE' and old.data ? 'reservations' and previous='[]'::jsonb and not (new.data ? 'reservations') then
+ if previous='[]'::jsonb and not (new.data ? 'reservations') then
    new.data:=jsonb_set(new.data,'{reservations}','[]'::jsonb,true);
  end if;
  return new;

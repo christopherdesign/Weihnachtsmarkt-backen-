@@ -75,7 +75,10 @@ test('staged coexistence: member-only authenticated route, legacy sync preserved
   const patch=data=>db.query('update public.app_state set data=$1 where year=2026 returning data',[data]);
   await db.exec("set role anon;set wm.test_workspace='"+workspace+"'");
   const updated={...initial,purchaseEntries:[{id:'legacy',total:3}]};
-  assert.equal((await patch(updated)).affectedRows,1);
+  const firstLegacy=await patch(updated);
+  assert.equal(firstLegacy.affectedRows,1);
+  assert.deepEqual(firstLegacy.rows[0].data.reservations,[]);
+  await assert.rejects(patch({...updated,saleEntries:[{id:'early-over',cookieQty:3}]}),/WM_STOCK_INSUFFICIENT/);
   await assert.rejects(patch({...updated,reservations:[reservation]}),/WM_RESERVATIONS_LEGACY_LOCK/);
   const asUser=async uid=>{await db.exec('reset role;set role authenticated');await db.query("select set_config('request.jwt.claim.sub',$1,false)",[uid])};
   await asUser(users[1]);assert.equal((await db.query('select * from public.app_state')).rows.length,0);
