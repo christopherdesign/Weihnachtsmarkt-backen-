@@ -425,6 +425,24 @@ function exportDeviceSnapshot(){
  const url=URL.createObjectURL(new Blob([json],{type:'application/json'})),link=document.createElement('a');
  link.href=url;link.download=filename;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
+function renderEnrollment(){
+ const button=$('enrollDeviceBtn'),label=$('deviceApprovalId');
+ if(!button||!label)return;
+ button.disabled=!IS_PRODUCTION_DEPLOYMENT||!navigator.onLine||!workspaceId();
+ try{const id=deviceAuth().userId();label.textContent=id||'Noch nicht registriert';button.textContent=id?'Freigabe prüfen':'Dieses Handy einmalig registrieren';}
+ catch(_){label.textContent='Gerätesitzung prüfen';}
+}
+$('enrollDeviceBtn').onclick=async()=>{
+ if(!IS_PRODUCTION_DEPLOYMENT||!navigator.onLine||!workspaceId())return;
+ const button=$('enrollDeviceBtn');button.disabled=true;
+ try{
+   const id=await deviceAuth().enroll();
+   $('deviceApprovalId').textContent=id;
+   await initCloud(true,true);
+ }catch(e){$('deviceApprovalId').textContent=e.deviceAuth?e.message:'Registrierung nicht bestätigt. Bitte nicht wiederholt neu registrieren.';}
+ finally{renderEnrollment()}
+};
+addEventListener('online',renderEnrollment);addEventListener('offline',renderEnrollment);renderEnrollment();
 $('exportDeviceBtn').onclick=exportDeviceSnapshot;
  $('syncNowBtn').onclick=()=>initCloud(true,true);
  $('exportCheckpointBtn').onclick=()=>window.WMStartupCheckpoint.downloadCopy().catch(()=>alert('Die Sicherung konnte nicht gelesen werden. Bitte keine App-Daten löschen.'));
