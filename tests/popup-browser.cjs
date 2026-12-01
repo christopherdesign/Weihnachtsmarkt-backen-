@@ -40,6 +40,12 @@ test('Android emulation: active timer and intercepted API sync keep the same nat
       const contentType=file.endsWith('.html')?'text/html':file.endsWith('.js')?'application/javascript':file.endsWith('.css')?'text/css':'text/plain';
       return route.fulfill({body:readFileSync(join(assetRoot,file)),contentType});
     }
+    if(u.hostname==='pefkhiqzsaraiomtdkwh.supabase.co'&&u.pathname==='/rest/v1/wm_workspace_members'){
+      const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,OPTIONS'};
+      if(route.request().method()==='OPTIONS')return route.fulfill({status:204,headers});
+      assert.equal(route.request().headers().authorization,'Bearer synthetic-access');
+      return route.fulfill({headers,json:[{workspace_id:'00000000-0000-4000-8000-000000000001',user_id:'10000000-0000-4000-8000-000000000001'}]});
+    }
     if(u.hostname==='pefkhiqzsaraiomtdkwh.supabase.co'&&u.pathname==='/rest/v1/app_state'){
       const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,PATCH,OPTIONS'};
       let json;
@@ -57,6 +63,7 @@ test('Android emulation: active timer and intercepted API sync keep the same nat
   await context.addInitScript(()=>{
     if(location.hostname==='weihnachtsmarkt-backen.vercel.app'&&!localStorage.getItem('wm_backen_workspace_id'))
       localStorage.setItem('wm_backen_workspace_id','00000000-0000-4000-8000-000000000001');
+    if(location.hostname==='weihnachtsmarkt-backen.vercel.app'&&!localStorage.getItem('wm_device_auth_session_v1'))localStorage.setItem('wm_device_auth_session_v1',JSON.stringify({userId:'10000000-0000-4000-8000-000000000001',accessToken:'synthetic-access',refreshToken:'synthetic-refresh',expiresAt:Date.now()+3600000}));
   });
   await page.goto(origin+'/');
   await page.locator('#syncLabel').filter({hasText:'Synchronisiert'}).waitFor();
