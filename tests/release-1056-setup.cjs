@@ -52,6 +52,7 @@ test('enrollment release reuses immutable prior app; verifies checkpoint and exc
   assert.equal(signups,1,'no new account on app reopen');
   await page.locator('[data-page="settings"]').click();
   await page.locator('#setupCheckpointExport').click();
+  await page.waitForFunction(()=>window.savedExport?.format==='wm-update-checkpoint-v1');
   assert.equal((await page.evaluate(()=>window.savedExport)).storage[key],fixture);
   await ctx.close();
  }finally{await browser.close()}
