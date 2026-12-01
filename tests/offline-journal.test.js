@@ -304,3 +304,38 @@ test('untrusted links never switch a bound workspace; an unbound local journal s
  assert.equal(unbound('readYearRecord(2026).pending.length'),1);
  assert.equal(mem.has('wm_backen_workspace_id'),false);
 });
+
+test('AI release audit: four offline producers preserve every bucket after simultaneous reconnect and restart',async()=>{
+ const initial={...backup,production:{cookie:5,horn:4,mixed:3},productionHistoryMigrated:true,productionEntries:[
+   {id:'initial-production',cookieQty:5,hornQty:4,mixedQty:3,date:'2026-10-01',createdAt:'2026-10-01T10:00:00Z'}]};
+ let remote={data:structuredClone(initial),updated_at:'2026-10-01T10:01:00Z'};
+ const log=[];
+ const net=async(url,{method='GET',body}={})=>{
+   const q=new URL(url).searchParams;
+   log.push([method,q.get('select')]);
+   let rows=[];
+   if(method==='GET')rows=[q.get('select')==='updated_at'?{updated_at:remote.updated_at}:structuredClone(remote)];
+   if(method==='PATCH'&&q.get('updated_at')==='eq.'+remote.updated_at){remote=JSON.parse(body);rows=[{updated_at:remote.updated_at}]}
+   return {ok:true,text:async()=>JSON.stringify(rows)};
+ };
+ const amounts=[[2,0,1],[3,2,0],[1,1,1],[4,0,2]];
+ const data=amounts.map(()=>new Map([['wm_backen_workspace_id','00000000-0000-4000-8000-000000000001'],['wm_backen_active_year',String(year)],['wm_backen_year_'+year,JSON.stringify(initial)]]));
+ data.forEach((mem,i)=>{
+   const [c,h,m]=amounts[i],p=phone(mem,net);
+   p(`s.production.cookie+=${c};s.production.horn+=${h};s.production.mixed+=${m};s.productionEntries.push({id:'offline-batch-${i}',cookieQty:${c},hornQty:${h},mixedQty:${m},date:'2026-10-02'});save()`);
+ });
+ const devices=data.map(mem=>phone(mem,net));
+ await Promise.all(devices.map(p=>p('syncYear(2026)')));
+ await Promise.all(devices.map(p=>p('syncYear(2026)')));
+ assert.equal(remote.data.productionEntries.length,5,'all unique batch records survive');
+ const expected={cookie:15,horn:7,mixed:7};
+ assert.deepEqual(remote.data.production,expected,'aggregate matches the sum of unique batches');
+ for(const p of devices){
+   assert.equal(p('readYearRecord(2026).pending.length'),0);
+   assert.deepEqual(JSON.parse(p('JSON.stringify(s.production)')),expected);
+ }
+ log.length=0;
+ await Promise.all(data.map(mem=>phone(mem,net)('syncYear(2026)')));
+ assert.ok(log.every(([method,select])=>method==='GET'&&select==='updated_at'),'clean restart only reads revision metadata');
+ assert.equal(remote.data.purchaseEntries[0].receiptPhoto,initial.purchaseEntries[0].receiptPhoto);
+});
