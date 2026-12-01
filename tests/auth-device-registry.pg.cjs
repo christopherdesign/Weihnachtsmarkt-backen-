@@ -84,5 +84,10 @@ test('staged coexistence: member-only authenticated route, legacy sync preserved
   assert.equal((await patch({...updated,reservations:[]})).affectedRows,1);
   await assert.rejects(patch({...updated,reservations:[reservation]}),/WM_RESERVATIONS_LEGACY_LOCK/);
   await assert.rejects(patch({...updated,reservations:[],saleEntries:[{id:'over',cookieQty:3}]}),/WM_STOCK_INSUFFICIENT/);
+  await db.exec('reset role;set role anon');
+  const legacyAfterNew=await patch({...updated,purchaseEntries:[{id:'legacy-after-new',total:4}]});
+  assert.equal(legacyAfterNew.affectedRows,1);
+  assert.deepEqual(legacyAfterNew.rows[0].data.reservations,[]);
+  await assert.rejects(patch({...updated,saleEntries:[{id:'over-old',cookieQty:3}]}),/WM_STOCK_INSUFFICIENT/);
  }finally{await db.close()}
 });
