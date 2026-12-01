@@ -260,3 +260,30 @@ test('quota errors do not poll; transient failures retry only pending work, with
  assert.equal(timers.size,0,'no automatic retries for quota exhaustion');
  assert.equal(p('readYearRecord(2026).pending.length'),1);
 });
+
+test('purchase edit saved during a cloud read survives a concurrent remote deletion',async()=>{
+ const data=stored(), stamp='2026-11-25T00:00:00Z';
+ const remote={...backup,purchaseEntries:[],_sync:{tombstones:{purchaseEntries:{existing:stamp}}}};
+ let release,started;
+ const gate=new Promise(resolve=>{release=resolve});
+ const reading=new Promise(resolve=>{started=resolve});
+ const net=async(url,{method='GET'}={})=>{
+   assert.equal(method,'GET','do not resurrect a deleted purchase');
+   const select=new URL(url).searchParams.get('select');
+   if(select==='data,updated_at'){started();await gate}
+   return {ok:true,text:async()=>JSON.stringify([select==='updated_at'?{updated_at:stamp}:{data:remote,updated_at:stamp}])};
+ };
+ const p=phone(data,net);
+ p('writeLocal(s,[])');
+ const syncing=p('syncYear(2026)');
+ await reading;
+ p('s.purchaseEntries[0].total=7;save()');
+ release();await syncing;
+ const saved=JSON.parse(data.get('wm_backen_journal_v1_'+year));
+ assert.equal(saved.pending.length,1);
+ assert.equal(saved.conflict.code,'WM_PURCHASE_DELETED');
+ assert.deepEqual(saved.conflict.ids,saved.pending);
+ assert.equal(saved.state.purchaseEntries[0].total,7);
+ assert.equal(saved.state.purchaseEntries[0].receiptPhoto,'synthetic-photo-fixture');
+ assert.equal(await phone(data,net)('syncYear(2026)'),'conflict');
+});
