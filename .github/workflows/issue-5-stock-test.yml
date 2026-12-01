@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   stock:
-    if: github.event.pull_request.number == 6
+    if: github.event.pull_request.number == 6 || github.head_ref == 'work/1056-shopping-hotfix'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:

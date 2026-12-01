@@ -97,6 +97,9 @@ function deferFullRender(){
 function updateShop(e){
  const id=e.target.closest('[data-shop-id]')?.dataset.shopId,a=e.target.dataset.action;
  if(!id||!a)return;
+ // A checkbox produces click, input and change; a numeric field can also
+ // produce click/input/change. Handle the intended mutation only once.
+ if(['plus','minus','del'].includes(a)?e.type!=='click':a==='done'?e.type!=='change':e.type!=='input'&&e.type!=='change')return;
  const i=s.shopping.findIndex(item=>item.id===id);
  const item=s.shopping[i]; if(!item)return;
  if(item.unitPrice===undefined)item.unitPrice=(n(item.qty)>0?n(item.cost)/n(item.qty):0);
@@ -109,10 +112,20 @@ function updateShop(e){
  else if(a==='plus'){item.qty=Math.max(0,Math.round(n(item.qty)))+1;item.done=false}
  else if(a==='minus'){item.qty=Math.max(0,Math.round(n(item.qty))-1)}
  else if(a==='unitPrice'){item.unitPrice=n(e.target.value);item.cost=item.qty*item.unitPrice}
- if(['plus','minus'].includes(a)){
-   const count=e.target.closest('.shopitem')?.querySelector('.count');if(count)count.textContent=Math.max(0,Math.round(n(item.qty)));
-   save();deferFullRender();
- }else if(['done','del'].includes(a)){save();renderShop();deferFullRender()}else{
+ if(['plus','minus','done'].includes(a)){
+   item.cost=item.qty*item.unitPrice;
+   save();
+   // Update the visible row and any mirrored list without detaching focused
+   // inputs or the checkbox. No wholesale shopping-list rebuild on a tap.
+   for(const row of document.querySelectorAll('[data-shop-id]')){
+     if(row.dataset.shopId!==id)continue;
+     const count=row.querySelector('.count'),check=row.querySelector('[data-action="done"]');
+     if(count)count.textContent=Math.max(0,Math.round(n(item.qty)));
+     if(check)check.checked=!!item.done;
+     row.classList.toggle('done',!!item.done);
+   }
+   deferFullRender();
+ }else if(a==='del'){save();renderShop();deferFullRender()}else{
    save();
    $('costKpi').textContent=eur(shopTotal());if($('shopCost'))$('shopCost').textContent=eur(shopTotal())+' erfasst';
  }
