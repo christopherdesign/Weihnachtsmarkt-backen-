@@ -339,3 +339,32 @@ test('AI release audit: four offline producers preserve every bucket after simul
  assert.ok(log.every(([method,select])=>method==='GET'&&select==='updated_at'),'clean restart only reads revision metadata');
  assert.equal(remote.data.purchaseEntries[0].receiptPhoto,initial.purchaseEntries[0].receiptPhoto);
 });
+
+test('AI release audit: historic discrepancy is preserved, not repaired by a routine sync',()=>{
+ const p=phone(stored());
+ const old={...backup,productionHistoryMigrated:true,production:{cookie:3,horn:0,mixed:0},productionEntries:[{id:'base',cookieQty:5,hornQty:0,mixedQty:0}]};
+ const a={...old,production:{cookie:4,horn:0,mixed:0},productionEntries:[...old.productionEntries,{id:'batch-a',cookieQty:1,hornQty:0,mixedQty:0}]};
+ const b={...old,production:{cookie:5,horn:0,mixed:0},productionEntries:[...old.productionEntries,{id:'batch-b',cookieQty:2,hornQty:0,mixedQty:0}]};
+ const result=JSON.parse(p(`JSON.stringify(mergeStates(${JSON.stringify(a)},${JSON.stringify(b)},2026,'2026-11-25T00:00:00Z'))`));
+ assert.equal(result.productionEntries.length,3);
+ assert.equal(result.production.cookie,6,'old -2 discrepancy remains; new 3 buckets are preserved');
+});
+test('AI release audit: incompatible historic production totals retain new local bookings for review',async()=>{
+ const initial={...backup,productionHistoryMigrated:true,production:{cookie:5,horn:0,mixed:0},productionEntries:[{id:'base',cookieQty:5,hornQty:0,mixedQty:0}]};
+ const remote={...initial,production:{cookie:3,horn:0,mixed:0}};
+ const stamp='2026-11-25T00:00:00Z';
+ const data=new Map([['wm_backen_workspace_id','00000000-0000-4000-8000-000000000001'],['wm_backen_active_year',String(year)],['wm_backen_year_'+year,JSON.stringify(initial)]]);
+ const net=async(url,{method='GET'}={})=>{
+   assert.equal(method,'GET','do not write an uncertain inventory baseline');
+   return {ok:true,text:async()=>JSON.stringify([new URL(url).searchParams.get('select')==='updated_at'?{updated_at:stamp}:{data:remote,updated_at:stamp}])};
+ };
+ const p=phone(data,net);
+ p("s.production.cookie+=2;s.productionEntries.push({id:'new-batch',cookieQty:2,hornQty:0,mixedQty:0});save()");
+ assert.equal(await p('syncYear(2026)'),'conflict');
+ const saved=JSON.parse(data.get('wm_backen_journal_v1_'+year));
+ assert.equal(saved.conflict.code,'WM_PRODUCTION_HISTORY_MISMATCH');
+ assert.equal(saved.state.production.cookie,7);
+ assert.equal(saved.state.productionEntries.at(-1).id,'new-batch');
+ assert.equal(saved.pending.length,1);
+ assert.equal(await phone(data,net)('syncYear(2026)'),'conflict');
+});
