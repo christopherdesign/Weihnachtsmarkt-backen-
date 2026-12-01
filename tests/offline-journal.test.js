@@ -50,7 +50,7 @@ test('two devices: offline reservation rejected safely, restart preserves detail
     }
     return {ok:true,text:async()=>JSON.stringify(rows)};
   };
-  const makeStore=()=>new Map([['wm_backen_active_year',String(year)],['wm_backen_year_'+year,JSON.stringify(fixture)]]);
+  const makeStore=()=>new Map([['wm_backen_workspace_id','00000000-0000-4000-8000-000000000001'],['wm_backen_active_year',String(year)],['wm_backen_year_'+year,JSON.stringify(fixture)]]);
   const a=makeStore(),b=makeStore(),p=phone(a,net),second=phone(b,net);
   const book=(phone,id)=>phone(`(()=>{const cmd={type:'create',id:'op-${id}',reservationId:'${id}',name:'Test ${id}',date:'2026-11-19',at:nowIso(),quantities:{cookie:1,horn:0,mixed:0}};s=Reservations.apply(s,cmd);save(cmd)})()`);
   book(p,'a');book(second,'b');
@@ -78,7 +78,7 @@ test('two devices: offline reservation rejected safely, restart preserves detail
 });
 test('server stock rejection leaves direct sale and the original journal intact',async()=>{
  const fixture={...backup,production:{cookie:1,horn:0,mixed:0},reservations:[],saleEntries:[]};
- const memory=new Map([['wm_backen_active_year',String(year)],['wm_backen_year_'+year,JSON.stringify(fixture)]]);
+ const memory=new Map([['wm_backen_workspace_id','00000000-0000-4000-8000-000000000001'],['wm_backen_active_year',String(year)],['wm_backen_year_'+year,JSON.stringify(fixture)]]);
  const stamp='2026-11-18T12:00:00Z';
  const remote=structuredClone(fixture);
  let patches=0;
@@ -145,7 +145,7 @@ test('four offline device snapshots converge to the configured Cloer without tou
     return {ok:true,text:async()=>JSON.stringify(rows)};
   };
   const mem=[ [actual,separate], [actual,auto,separate], [auto,separate], [actual,separate] ].map(devices=>new Map([
-    ['wm_backen_active_year',String(year)],['wm_backen_year_'+year,JSON.stringify({...fixture,energyConfig:{...fixture.energyConfig,devices}})]
+    ['wm_backen_workspace_id','00000000-0000-4000-8000-000000000001'],['wm_backen_active_year',String(year)],['wm_backen_year_'+year,JSON.stringify({...fixture,energyConfig:{...fixture.energyConfig,devices}})]
   ]));
   const loadPhone=state=>{const p=phone(state,net);p(selectors+"\nARRAY_KEYS.push('energyConfig.devices');");return p};
   const visible=p=>JSON.parse(p("JSON.stringify(visibleEnergyDevices(s.energyConfig.devices).map(d=>[d.id,d.ironCount]))"));
