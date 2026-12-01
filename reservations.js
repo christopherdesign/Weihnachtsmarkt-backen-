@@ -7,7 +7,7 @@
   const products = ['cookie', 'horn', 'mixed'];
   const zero = () => ({cookie:0,horn:0,mixed:0});
   const integer = x => Number.isSafeInteger(x) && x >= 0;
-  const active = q => products.some(k => q[k] > 0);
+  const active = q => products.some(k => (q?.[k]||0) > 0);
   const quantity = q => Object.fromEntries(products.map(k => {
     if (!integer(q?.[k])) throw Error('Mengen müssen ganze nichtnegative Zahlen sein.');
     return [k,q[k]];
