@@ -11,11 +11,17 @@ const backup = {year:2026,family1:'Römer',family2:'Rusche',purchaseEntries:[
 const year = backup.year;
 function phone(store, network, runtime={}) {
   const label = {};
+  const userId='10000000-0000-4000-8000-000000000001';
+  const workspace='00000000-0000-4000-8000-000000000001';
+  if(!store.has('wm_device_auth_session_v1')&&!runtime.noAuthFixture)store.set('wm_device_auth_session_v1',JSON.stringify({userId,accessToken:'synthetic-access',refreshToken:'synthetic-refresh',expiresAt:Date.now()+3600000}));
   const ctx = vm.createContext({
     Date, AbortSignal, URL, URLSearchParams, crypto:globalThis.crypto, Reservations:require('../reservations.js'),
     location:{hostname:'weihnachtsmarkt-backen.vercel.app',hash:'#workspace=00000000-0000-4000-8000-000000000001'},
     document:{querySelector:()=>null}, navigator:{onLine:false}, addEventListener(){},
-    setTimeout(){return 1}, clearTimeout(){}, fetch:(...args)=>network(...args),
+    setTimeout(){return 1}, clearTimeout(){}, fetch:(url,options)=>{
+      if(new URL(url).pathname==='/rest/v1/wm_workspace_members')return Promise.resolve({ok:true,json:async()=>[{workspace_id:workspace,user_id:userId}]});
+      return network(url,options);
+    },
     localStorage:{get length(){return store.size},key:i=>[...store.keys()][i],getItem:k=>store.get(k)??null,
       setItem(k,v){if(store.fail&&k.startsWith('wm_backen_journal'))throw Error('Quota');store.set(k,v)}},
     label, render(){},...runtime
@@ -367,4 +373,30 @@ test('AI release audit: incompatible historic production totals retain new local
  assert.equal(saved.state.productionEntries.at(-1).id,'new-batch');
  assert.equal(saved.pending.length,1);
  assert.equal(await phone(data,net)('syncYear(2026)'),'conflict');
+});
+
+test('passwordless enrollment: no automatic account or cloud writes, explicit approval and durable session',async()=>{
+ const p=phone(new Map(),()=>{throw Error('unexpected network')},{noAuthFixture:true});
+ const result=await p(`(async()=>{
+  const uid='10000000-0000-4000-8000-000000000001',w='00000000-0000-4000-8000-000000000001';
+  let time=1000000,allowed=false,signups=0,refreshes=0;
+  const store=new Map(),storage={getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v)};
+  const request=async(url,options)=>{
+    if(url.endsWith('/signup')){signups++;return {ok:true,json:async()=>({user:{id:uid},access_token:'access',refresh_token:'refresh',expires_in:3600})}}
+    if(url.includes('grant_type=refresh_token')){refreshes++;return {ok:true,json:async()=>({user:{id:uid},access_token:'next-access',refresh_token:'next-refresh',expires_in:3600})}}
+    if(!options.headers.Authorization.startsWith('Bearer '))throw Error('no auth');
+    return {ok:true,json:async()=>allowed?[{workspace_id:w,user_id:uid}]:[]}
+  };
+  const make=()=>createDeviceAuth({storage,request,base:'https://synthetic.invalid',key:'public',now:()=>time});
+  const auth=make();
+  let refused=0;try{await auth.authorize(w)}catch(e){refused++}
+  if(signups!==0)throw Error('automatic signup');
+  await auth.enroll();await auth.enroll();
+  try{await auth.authorize(w)}catch(e){refused++}
+  allowed=true;
+  const first=await auth.authorize(w);
+  time+=3600001;const refreshed=await make().authorize(w);
+  return JSON.stringify({signups,refreshes,refused,first:first.userId,last:refreshed.userId,token:refreshed.accessToken,exportable:[...store.keys()].some(k=>k.startsWith('wm_backen_'))});
+ })()`);
+ assert.deepEqual(JSON.parse(result),{signups:1,refreshes:1,refused:2,first:'10000000-0000-4000-8000-000000000001',last:'10000000-0000-4000-8000-000000000001',token:'next-access',exportable:false});
 });
