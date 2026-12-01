@@ -431,6 +431,7 @@ $('exportDeviceBtn').onclick=exportDeviceSnapshot;
 $('importBtn').onclick=()=>$('importFile').click();$('importFile').onchange=async e=>{try{const parsed=JSON.parse(await e.target.files[0].text());if(['wm-update-checkpoint-v1','wm-device-diagnostics-v1','wm-supabase-app-state-v1','wm-supabase-separate-workspaces-v1'].includes(parsed?.format)){alert('Dieser Geräteexport enthält mehrere Jahre und das Offline-Journal. Nicht als einzelnes Abrechnungsjahr importieren.');return}const payload=parsed?.backupFormat&&parsed?.data?parsed.data:parsed;const incoming=normalizeState(payload,s.year,nowIso());s=mergeStates(s,incoming,s.year,nowIso());save();render();alert('Sicherung wurde mit den vorhandenen Daten zusammengeführt.')}catch{alert('Datei konnte nicht gelesen werden.')}};
 $('copySyncLink').onclick=async()=>{
  const link=workspaceShareUrl(),hint=$('syncShareHint');
+ if(!link){hint.textContent='Kein bestätigter Arbeitsbereich. Bitte Gerätebestand prüfen.';return}
  try{await navigator.clipboard.writeText(link);hint.textContent='Freigabelink kopiert – jetzt auf dem zweiten Handy öffnen.'}
  catch(e){prompt('Diesen Link auf dem zweiten Handy öffnen:',link)}
 };
@@ -441,9 +442,14 @@ if($('joinSyncLink'))$('joinSyncLink').onclick=async()=>{
  if(!link)return;
  try{
    const url=new URL(link),id=new URLSearchParams(url.hash.replace(/^#/,'')).get('workspace');
-   if(!id||!/^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(id))throw new Error('workspace');
-   if(!confirm('Mit den vorhandenen Daten dieses Arbeitsbereichs verbinden?'))return;
-   localStorage.setItem(WORKSPACE_KEY,id);location.hash='workspace='+encodeURIComponent(id);location.reload();
+   if(!id||!WORKSPACE_ID_PATTERN.test(id))throw new Error('workspace');
+   if(!confirm('Mit diesem Arbeitsbereich verbinden?'))return;
+   const result=bindWorkspace(id);
+   if(result==='different'||result==='unverified'){
+     alert('Arbeitsbereichswechsel nicht automatisch möglich. Bitte Geräteexport sichern und die Zuordnung prüfen lassen. Die lokalen Daten bleiben erhalten.');return;
+   }
+   if(result!=='bound')throw new Error('workspace');
+   location.hash='workspace='+encodeURIComponent(id);location.reload();
  }catch(e){alert('Der Freigabelink ist ungültig. Bitte den vollständigen Link aus der bisherigen Web-App kopieren.')}
 };
 $('resetAll').onclick=()=>{if(confirm('Daten des Jahres '+s.year+' wirklich löschen? Andere Jahre bleiben erhalten.')){const y=s.year;s=freshYear(y);save();render()}};
