@@ -54,6 +54,10 @@ test('Android emulation: active timer and intercepted API sync keep the same nat
     }
     return route.abort();
   });
+  await context.addInitScript(()=>{
+    if(location.hostname==='weihnachtsmarkt-backen.vercel.app'&&!localStorage.getItem('wm_backen_workspace_id'))
+      localStorage.setItem('wm_backen_workspace_id','00000000-0000-4000-8000-000000000001');
+  });
   await page.goto(origin+'/');
   await page.locator('#syncLabel').filter({hasText:'Synchronisiert'}).waitFor();
   await page.locator('[data-page="energy"]').click();
