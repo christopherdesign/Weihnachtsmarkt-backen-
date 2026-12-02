@@ -65,7 +65,7 @@ test('AP4 delta download: server-generated exact history, no repeated photo, sta
   const legacy={...newer,note:'legacy update'};
   const r6=(await db.query("update public.app_state set data=$1,updated_at=$2 where workspace_id=$3 and year=2026 returning updated_at::text as stamp",[legacy,r5,workspace])).rows[0].stamp.replace(' ','T').replace(/\+00$/,'+00:00');
   assert.ok(Date.parse(r6)>=Date.parse(r5));assert.notEqual(r6,r5);
-  await assert.rejects(db.query("update public.app_state set data=$1 where workspace_id=$2 and year=2026",[{...legacy,reservations:[{id:'forbidden',name:'Test',open:{cookie:1,horn:0,mixed:0}}]},workspace]),/WM_LEGACY_RESERVATIONS_LOCKED/);
+  await assert.rejects(db.query("update public.app_state set data=$1 where workspace_id=$2 and year=2026",[{...legacy,reservations:[{id:'forbidden',name:'Test',open:{cookie:1,horn:0,mixed:0}}]},workspace]),/WM_RESERVATIONS_LEGACY_LOCK/);
   await asUser(member);
   assert.equal((await readDelta(r4)).mode,'full_required');
   assert.equal((await readDelta(r5)).mode,'full_required');
