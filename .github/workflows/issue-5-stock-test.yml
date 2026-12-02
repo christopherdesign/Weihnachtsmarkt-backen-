@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   stock:
-    if: github.event.pull_request.number == 6 || github.head_ref == 'work/1056-shopping-hotfix' || github.head_ref == 'work/1056-mobile-layout-hotfix'
+    if: github.event.pull_request.number == 6 || github.head_ref == 'work/1056-shopping-hotfix' || github.head_ref == 'work/1056-mobile-layout-hotfix' || github.head_ref == 'work/1056-storage-hotfix'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -26,4 +26,4 @@ jobs:
           node --test tests/offline-journal.test.js tests/reservations.test.js tests/stock-guard.pg.cjs tests/stock-concurrency.pg.cjs tests/auth-device-registry.pg.cjs
           node "$deps/node_modules/playwright-core/cli.js" install chromium --only-shell
           node android-app/scripts/prepare-mobile-release.mjs 10.5.6
-          node --test tests/popup-browser.cjs tests/ota-candidate.cjs tests/mobile-shopping-layout.cjs
+          node --test tests/popup-browser.cjs tests/ota-candidate.cjs tests/mobile-shopping-layout.cjs tests/legacy-storage-compaction.cjs

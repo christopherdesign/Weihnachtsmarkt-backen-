@@ -88,7 +88,34 @@ const SYNC_PATHS=[
 const ARRAY_KEYS=['shopping','saleEntries','energyLogs','purchaseEntries','productionEntries'];
 function getPath(obj,path){return path.split('.').reduce((v,k)=>v==null?undefined:v[k],obj)}
 function setPath(obj,path,value){const parts=path.split('.');let cur=obj;parts.slice(0,-1).forEach(k=>cur=cur[k]||(cur[k]={}));cur[parts.at(-1)]=deep(value)}
-function same(a,b){return JSON.stringify(a)===JSON.stringify(b)}
+// JSONB may return the same object with a different property order. Treat
+// objects as maps, arrays as ordered sequences, and do not serialize large
+// receipt strings merely to compare unchanged values.
+function same(a,b){
+ if(a===b)return true;
+ if(a===null||b===null||typeof a!=='object'||typeof b!=='object')return false;
+ if(Array.isArray(a)||Array.isArray(b)){
+   if(!Array.isArray(a)||!Array.isArray(b)||a.length!==b.length)return false;
+   for(let i=0;i<a.length;i++)if(!same(a[i]??null,b[i]??null))return false;
+   return true;
+ }
+ const keys=Object.keys(a).filter(k=>a[k]!==undefined),other=Object.keys(b).filter(k=>b[k]!==undefined);
+ return keys.length===other.length&&keys.every(k=>Object.hasOwn(b,k)&&same(a[k],b[k]));
+}
+function validateYearImport(parsed,activeYear){
+ if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))throw Error('Keine gültige Jahressicherung.');
+ if(['wm-update-checkpoint-v1','wm-device-diagnostics-v1','wm-supabase-app-state-v1','wm-supabase-separate-workspaces-v1'].includes(parsed.format))
+   throw Error('Diese Sicherung enthält mehrere Jahre oder ein Offline-Journal. Bitte nicht als einzelnes Jahr importieren.');
+ const payload=parsed.backupFormat&&parsed.data?parsed.data:parsed;
+ if(!payload||typeof payload!=='object'||Array.isArray(payload))throw Error('Keine gültige Jahressicherung.');
+ const year=Number(payload.year);
+ if(!Number.isInteger(year)||year<2020||year>2100)throw Error('Das Abrechnungsjahr der Sicherung fehlt oder ist ungültig.');
+ if(year!==Number(activeYear))throw Error('Sicherung gehört zum Jahr '+year+'. Bitte zuerst dieses Abrechnungsjahr auswählen.');
+ const collections=['shopping','productionEntries','saleEntries','purchaseEntries','energyLogs','reservations'];
+ if(!collections.some(k=>Array.isArray(payload[k]))||collections.some(k=>Object.hasOwn(payload,k)&&(!Array.isArray(payload[k])||payload[k].some(e=>!e||typeof e!=='object'||Array.isArray(e)))))
+   throw Error('Die Sicherung enthält keine gültigen Buchungslisten.');
+ return payload;
+}
 function entityId(kind,item,index){
  if(item?.id)return String(item.id);
  if(kind==='shopping')return 'shop-'+hashText(String(item?.name||'artikel').trim().toLocaleLowerCase('de-DE'));
@@ -581,8 +608,9 @@ async function initCloud(force=false,resetRetries=false){
  }catch(e){
    cloudReady=false;
    // Quota/access errors require a new user/network event, not an endless loop.
-   retry=navigator.onLine&&(!e.status||e.status===408||e.status>=500)&&retryAttempts<RETRY_DELAYS.length&&hasRetryableWork();
-   setSyncStatus(!navigator.onLine?'Offline – lokal gespeichert':e.deviceAuth?e.message:retry?'Sync-Fehler – erneuter Versuch geplant':'Sync pausiert – bei Bedarf erneut abgleichen',false);
+   const storageFull=e.name==='QuotaExceededError';
+   retry=!storageFull&&navigator.onLine&&(!e.status||e.status===408||e.status>=500)&&retryAttempts<RETRY_DELAYS.length&&hasRetryableWork();
+   setSyncStatus(storageFull?'Lokaler Speicher voll – Sicherung prüfen':!navigator.onLine?'Offline – lokal gespeichert':e.deviceAuth?e.message:retry?'Sync-Fehler – erneuter Versuch geplant':'Sync pausiert – bei Bedarf erneut abgleichen',false);
  }finally{
    syncInFlight=false;
    const again=syncAgain;syncAgain=false;

@@ -13,7 +13,7 @@ const nextPath = '/mobile-releases/10.5.6/index.html';
 const legacyPath = '/mobile-releases/10.5.5/index.html';
 const setupPath = '/mobile-releases/10.5.6-setup/index.html';
 const released = JSON.parse(readFileSync(join(root,'mobile-release.json'),'utf8'));
-const previousPath = ['10.5.6-setup','10.5.6-transition','10.5.6-transition.2'].includes(released.version)?setupPath:legacyPath;
+const previousPath = ['10.5.6-setup','10.5.6-transition','10.5.6-transition.3'].includes(released.version)?setupPath:legacyPath;
 const authKey='wm_device_auth_session_v1';
 const authFixture=JSON.stringify({userId:'10000000-0000-4000-8000-000000000001',accessToken:'synthetic-access',refreshToken:'synthetic-refresh',expiresAt:Date.now()+3600000});
 const year = new Date().getFullYear();
@@ -27,10 +27,10 @@ const pendingJournal = JSON.stringify({state:{year:year-1,production:{cookie:1},
 
 test('packaged 10.5.6 assets and staged release manifest match the verified source', () => {
   const production = JSON.parse(readFileSync(join(root,'mobile-release.json'),'utf8'));
-  assert.equal(production.version,'10.5.6-transition.2');
-  assert.equal(production.path,'/mobile-releases/10.5.6-transition.2/index.html');
+  assert.equal(production.version,'10.5.6-transition.3');
+  assert.equal(production.path,'/mobile-releases/10.5.6-transition.3/index.html');
   assert.equal(production.nativeVersion,10501);
-  for(const name of assets)assert.deepEqual(readFileSync(join(root,'mobile-releases/10.5.6-transition.2',name)),readFileSync(join(root,name)),name);
+  for(const name of assets)assert.deepEqual(readFileSync(join(root,'mobile-releases/10.5.6-transition.3',name)),readFileSync(join(root,name)),name);
   for(const name of assets)assert.deepEqual(readFileSync(join(root,'mobile-releases/10.5.6',name)),readFileSync(join(root,name)),name);
 });
 

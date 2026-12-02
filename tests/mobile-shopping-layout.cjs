@@ -5,7 +5,7 @@ const {chromium}=require('playwright-core');
 const {readFileSync}=require('node:fs');
 const {join}=require('node:path');
 const root=join(__dirname,'..'),origin='https://wm-layout-test.example';
-const path='/mobile-releases/10.5.6-transition.2/';
+const path='/mobile-releases/10.5.6-transition.3/';
 const files=new Set(['index.html','app1.txt','app2.txt','app3.txt','app4.txt','app5.txt','reservations-ui.txt','reservations.js','startup-checkpoint.js','style.css']);
 test('shopping layout fits 320–650 CSS px and status/navigation remain visible after scrolling',{timeout:60000},async()=>{
  const browser=await chromium.launch();
