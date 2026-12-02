@@ -28,6 +28,17 @@ test('AP3 scoped cutover requires four verified reports; private reservations an
   for(const uid of users.slice(0,4))await db.query('insert into public.wm_workspace_members values($1,$2)',[workspace,uid]);
   await assert.rejects(db.exec(migration),/WM_FOUR_DEVICE_REPORTS_REQUIRED/);await db.exec('rollback');
   for(let i=0;i<4;i++)await db.query("insert into public.wm_device_status(workspace_id,device_id,user_id,app_version,confirmed_sync_at,pending_count,conflict_count) values($1,$2,$3,'10.6.0',now(),0,0)",[workspace,'device-'+i,users[i]]);
+  await db.query('insert into public.wm_workspace_members values($1,$2)',[workspace,users[4]]);
+  await assert.rejects(db.exec(migration),/WM_UNEXPECTED_MEMBER/);await db.exec('rollback');
+  await db.query('delete from public.wm_workspace_members where workspace_id=$1 and user_id=$2',[workspace,users[4]]);
+  await db.query("insert into public.wm_device_status(workspace_id,device_id,user_id,app_version,confirmed_sync_at,pending_count,conflict_count) values($1,'duplicate-device',$2,'10.6.0',now(),0,0)",[workspace,users[0]]);
+  await assert.rejects(db.exec(migration),/WM_FOUR_DEVICE_REPORTS_REQUIRED/);await db.exec('rollback');
+  await db.query("delete from public.wm_device_status where device_id='duplicate-device'");
+  await db.query("update public.wm_device_status set app_version='10.5.6-transition.4' where device_id='device-0'");
+  await assert.rejects(db.exec(migration),/WM_FOUR_DEVICE_REPORTS_REQUIRED/);await db.exec('rollback');
+  await db.query("update public.wm_device_status set app_version='10.6.0' where device_id='device-0'");
+  await assert.rejects(db.exec(migration),/WM_DELTA_DOWNLOAD_REQUIRED/);await db.exec('rollback');
+  await db.exec(read('v10.6.0-delta-download.sql'));
   await db.exec(migration);
   const target=async w=>db.query("select set_config('wm.test_workspace',$1,false)",[w]);
   await db.exec('set role anon');await target(workspace);
