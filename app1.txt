@@ -300,7 +300,26 @@ function updateDeviceDiagnostics(values,force=false){
 const WM_AUTH_SESSION_KEY='wm_device_auth_session_v1';
 // Transitional legacy access; remove only after all retained workspaces have a secure migration path.
 const WM_LEGACY_BRIDGE=true;
-let wmApprovedWorkspace='';
+let wmApprovedWorkspace='',wmDeltaFeatures={workspace:'',user:'',enabled:false,checkedAt:0};
+let wmBaselineCache;
+function deltaEnabled(){return !!globalThis.WMDelta&&wmDeltaFeatures.enabled&&wmDeltaFeatures.workspace===workspaceId()&&wmApprovedWorkspace===workspaceId()&&wmDeltaFeatures.user===deviceAuth().userId()}
+function baselineCache(){
+ if(!globalThis.WMCloudBaseline)return null;
+ return wmBaselineCache||(wmBaselineCache=WMCloudBaseline.create({indexedDB:globalThis.indexedDB,crypto:globalThis.crypto}));
+}
+async function refreshDeltaFeature(force=false){
+ if(!globalThis.WMDelta||!globalThis.WMCloudBaseline||!IS_PRODUCTION_DEPLOYMENT)return;
+ const workspace=workspaceId(),user=deviceAuth().userId();
+ if(!user){wmDeltaFeatures={workspace,user,enabled:false,checkedAt:Date.now()};return}
+ if(!force&&wmDeltaFeatures.workspace===workspace&&wmDeltaFeatures.user===user&&Date.now()-wmDeltaFeatures.checkedAt<60000)return;
+ wmDeltaFeatures={workspace,user,enabled:false,checkedAt:Date.now()};
+ try{
+   const session=await deviceAuth().authorize(workspace);
+   const rows=await deviceStatusRequest('wm_workspace_features?select=delta_upload&workspace_id=eq.'+encodeURIComponent(workspace),{},session);
+   wmApprovedWorkspace=workspace;
+   wmDeltaFeatures={workspace,user:session.userId,enabled:Array.isArray(rows)&&rows.length===1&&rows[0].delta_upload===true,checkedAt:Date.now()};
+ }catch(_error){}
+}
 function reservationsWritable(){return !IS_PRODUCTION_DEPLOYMENT||(!WM_LEGACY_BRIDGE&&!!wmApprovedWorkspace&&wmApprovedWorkspace===workspaceId());}
 function createDeviceAuth({storage,request,base,key,now=()=>Date.now()}){
  let inflight=null,approved=null;
@@ -400,7 +419,7 @@ async function cloudRequest(path,options={}){
  if(!workspace){const error=new Error('Kein bestätigter Arbeitsbereich');error.status=403;throw error}
  let auth;
  try{auth=await deviceAuth().authorize(workspace);wmApprovedWorkspace=workspace;}
- catch(e){wmApprovedWorkspace='';if(!WM_LEGACY_BRIDGE||!e.legacyAllowed)throw e;}
+ catch(e){wmApprovedWorkspace='';if(options.requireMember||!WM_LEGACY_BRIDGE||!e.legacyAllowed)throw e;}
  const headers=Object.assign({
    'apikey':SUPABASE_KEY,
    'Authorization':'Bearer '+(auth?.accessToken||SUPABASE_KEY),
@@ -434,7 +453,7 @@ async function publishDeviceReport(){
  const conflicts=years.filter(y=>y.record?.conflict).length;
  const active=readYearRecord(s.year);
  const confirmed=cloudReady&&active?.cloudWorkspaceId===workspace&&active?.cloudRevision&&!pending&&!conflicts?deviceDiagnostics.lastConfirmedAt||null:null;
- const fields={display_name:deviceDiagnostics.name,family_key:deviceDiagnostics.family,app_version:'10.5.6-transition.4',confirmed_sync_at:confirmed,pending_count:pending,conflict_count:conflicts};
+ const fields={display_name:deviceDiagnostics.name,family_key:deviceDiagnostics.family,app_version:'10.5.6-transition.5',confirmed_sync_at:confirmed,pending_count:pending,conflict_count:conflicts};
  wmReporter=wmReporter||createDeviceReporter({authorize:w=>deviceAuth().authorize(w),request:deviceStatusRequest});
  return wmReporter.report(workspace,deviceId(),fields);
 }
@@ -491,7 +510,25 @@ function mergeStates(localRaw,cloudRaw,year,cloudStamp){
  delete merged._sync.lastLocalChange;
  return normalizeState(merged,year,merged._sync.migratedAt);
 }
-async function getCloudRow(year){
+async function getCloudRow(year,stored,visibleStamp){
+ if(deltaEnabled()&&stored?.cloudWorkspaceId===workspaceId()&&stored.cloudRevision){
+   const base=await baselineCache()?.read(workspaceId(),wmDeltaFeatures.user,year);
+   let usable=false;
+   try{usable=!!base&&WMDelta.revision(base.revision)<=WMDelta.revision(stored.cloudRevision)}catch(_error){}
+   if(usable){
+     try{
+       const response=await cloudRequest('rpc/wm_get_year_delta_v1',{method:'POST',body:JSON.stringify({p_workspace:workspaceId(),p_year:year,p_base:base.revision}),requireMember:true});
+       if(response?.mode==='delta'){
+         const row=WMDelta.applyChain(base.data,base.revision,response);
+         if(WMDelta.revision(row.updated_at)<WMDelta.revision(visibleStamp)||WMDelta.revision(row.updated_at)<WMDelta.revision(stored.cloudRevision))throw Error('WM_DELTA_STALE');
+         return row;
+       }
+     }catch(error){
+       if(error.status||error.deviceAuth){if(error.status!==404)throw error}
+       else if(!String(error.message||'').startsWith('WM_DELTA_'))throw error;
+     }
+   }
+ }
  const rows=await cloudRequest('app_state?workspace_id=eq.'+encodeURIComponent(workspaceId())+'&year=eq.'+Number(year)+'&select=data,updated_at&limit=1');
  return rows?.[0]||null;
 }
@@ -569,7 +606,7 @@ async function syncYear(year,retryConflict=false){
    const visibleStamp=await getCloudStamp(year);
    const cachedRevision=cloudStamps.get(year)??(stored?.cloudWorkspaceId===workspaceId()?stored.cloudRevision:undefined);
    if(!pending.length&&cachedRevision!==undefined&&cachedRevision===visibleStamp)return;
-   const row=visibleStamp?await getCloudRow(year):null;
+   const row=visibleStamp?await getCloudRow(year,stored,visibleStamp):null;
    if(visibleStamp&&!row)throw new Error('Cloud-Jahr beim Lesen verschwunden');
    if(!row&&stored?.cloudRevision)throw new Error('Bestätigtes Cloud-Jahr fehlt; lokaler Stand bleibt unverändert');
    if(!row&&(!local||isPristineLocalState(local))) {cloudStamps.set(year,'');return}
@@ -596,7 +633,18 @@ async function syncYear(year,retryConflict=false){
      const options={headers:{Prefer:'return=representation'},body:JSON.stringify(row?{data:merged,updated_at:stamp}:{workspace_id:workspaceId(),year,data:merged,updated_at:stamp})};
      let saved;
      try{
-       saved=await cloudRequest(row?query+'&workspace_id=eq.'+encodeURIComponent(workspaceId())+'&year=eq.'+year+'&updated_at=eq.'+encodeURIComponent(acknowledged):query,{...options,method:row?'PATCH':'POST'});
+       let delta=null;
+       if(row&&deltaEnabled()){
+         try{const x=WMDelta.plan(row.data,merged,acknowledged);if(x.deltaBytes<x.fullBytes)delta=x.payload}catch(_error){}
+       }
+       if(delta){
+         try{saved=await cloudRequest('rpc/wm_apply_year_delta_v1',{method:'POST',body:JSON.stringify({p_workspace:workspaceId(),p_year:year,p_base:acknowledged,p_delta:delta}),requireMember:true})}
+         catch(error){
+           let code;try{code=JSON.parse(error.detail).message}catch{}
+           if(error.status===404||code==='WM_DELTA_DISABLED'){wmDeltaFeatures.enabled=false;continue}
+           throw error;
+         }
+       }else saved=await cloudRequest(row?query+'&workspace_id=eq.'+encodeURIComponent(workspaceId())+'&year=eq.'+year+'&updated_at=eq.'+encodeURIComponent(acknowledged):query,{...options,method:row?'PATCH':'POST'});
      }catch(error){
        let code;try{code=JSON.parse(error.detail).message}catch{}
        if(Object.hasOwn(stockConflictHelp,code)){holdSyncConflict(year,code,pending);return 'conflict'}
@@ -634,6 +682,8 @@ async function syncYear(year,retryConflict=false){
    if(acknowledged&&!remaining.length)updateDeviceDiagnostics({lastConfirmedAt:nowIso(),confirmedYear:year,confirmedCloudRevision:acknowledged},true);
    if(Number(s.year)===year){s=next;lastSavedSnapshot=deep(s);requestBackgroundRender()}
    cloudStamps.set(year,acknowledged);
+   // Only after the authoritative local journal has been committed.
+   if(row&&deltaEnabled())await baselineCache()?.remember(workspaceId(),wmDeltaFeatures.user,year,row);
    return;
  }
  throw new Error('Cloud-Konflikt konnte nicht aufgelöst werden');
@@ -657,6 +707,7 @@ async function initCloud(force=false,resetRetries=false){
  let retry=false;
  try{
    if(pendingYears().length||!cloudReady)setSyncStatus('Übertragung läuft …',false);
+   await refreshDeltaFeature(resetRetries);
    for(const year of new Set([Number(s.year),...pendingYears()]))await syncYear(year,requestedSyncRetries.delete(year));
    cloudReady=true;retryAttempts=0;
    const hasConflict=pendingYears().some(year=>readYearRecord(year).conflict);
