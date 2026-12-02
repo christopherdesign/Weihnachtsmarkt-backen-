@@ -104,7 +104,7 @@ function same(a,b){
 }
 function validateYearImport(parsed,activeYear){
  if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))throw Error('Keine gültige Jahressicherung.');
- if(['wm-update-checkpoint-v1','wm-device-diagnostics-v1','wm-supabase-app-state-v1','wm-supabase-separate-workspaces-v1'].includes(parsed.format))
+ if(['wm-indexeddb-journal-v2','wm-update-checkpoint-v1','wm-device-diagnostics-v1','wm-supabase-app-state-v1','wm-supabase-separate-workspaces-v1'].includes(parsed.format))
    throw Error('Diese Sicherung enthält mehrere Jahre oder ein Offline-Journal. Bitte nicht als einzelnes Jahr importieren.');
  const payload=parsed.backupFormat&&parsed.data?parsed.data:parsed;
  if(!payload||typeof payload!=='object'||Array.isArray(payload))throw Error('Keine gültige Jahressicherung.');
@@ -202,6 +202,7 @@ function normalizeState(old, yearOverride, sourceStamp){
  return ensureSyncShape(merged,sourceStamp);
 }
 function readYearRecord(year){
+ if(globalThis.WMJournalBridge)return globalThis.WMJournalBridge.read(year);
  const raw=localStorage.getItem(PENDING_YEAR_PREFIX+year);
  if(raw===null)return null;
  const record=JSON.parse(raw);
@@ -213,14 +214,14 @@ function load(){
    const legacy=JSON.parse(localStorage.getItem(KEY)||'null');
    const active=Number(localStorage.getItem(ACTIVE_YEAR_KEY)) || Number(legacy?.year) || new Date().getFullYear();
    const archived=JSON.parse(localStorage.getItem(YEAR_KEY_PREFIX+active)||'null');
-   const data=readYearRecord(active)?.state || archived || legacy || null;
+   const data=globalThis.WMJournalBridge?readYearRecord(active)?.state||null:readYearRecord(active)?.state || archived || legacy || null;
    const normalized=normalizeState(data,active,data?._sync?.migratedAt||nowIso());
-   if(legacy && !archived){
+   if(!globalThis.WMJournalBridge&&legacy && !archived){
       localStorage.setItem(YEAR_KEY_PREFIX+active,JSON.stringify(normalized));
       localStorage.setItem(ACTIVE_YEAR_KEY,String(active));
    }
    return normalized;
- }catch(e){return normalizeState(null,new Date().getFullYear())}
+ }catch(e){if(globalThis.WMJournalBridge)throw e;return normalizeState(null,new Date().getFullYear())}
 }
 function markLocalChanges(previous,current){
  const stamp=new Date(Math.max(Date.now(),(Date.parse(previous?._sync?.lastLocalChange)||0)+1)).toISOString();
@@ -239,14 +240,26 @@ function markLocalChanges(previous,current){
  current._sync.deviceId=current._sync.deviceId||deviceId();
  current._sync.lastLocalChange=stamp;
 }
+let journalWrite=null;
+async function awaitJournalIdle(){if(journalWrite)await journalWrite}
 function writeLocal(state,pending,extras={}){
  const key=PENDING_YEAR_PREFIX+state.year;
  const previous=readYearRecord(state.year);
  // State and pending IDs become durable in a single storage operation.
  const record={...previous,...extras,state,pending:pending??previous?.pending??[]};
- localStorage.setItem(key,JSON.stringify(record));
+ if(!globalThis.WMJournalBridge){localStorage.setItem(key,JSON.stringify(record));return}
+ if(journalWrite)throw Error('WM_LOCAL_WRITE_BUSY');
+ const bridge=globalThis.WMJournalBridge;
+ if(bridge.error())throw bridge.error();
+ const doc=globalThis.document;
+ doc?.documentElement?.setAttribute('data-journal-writing','');
+ const operation=bridge.write(record);journalWrite=operation;
+ const finish=()=>{if(journalWrite===operation)journalWrite=null;doc?.documentElement?.removeAttribute('data-journal-writing')};
+ operation.then(finish,finish);
+ return operation;
 }
 function pendingYears(){
+ if(globalThis.WMJournalBridge)return globalThis.WMJournalBridge.years().filter(year=>readYearRecord(year)?.pending.length);
  const years=[];
  for(let i=0;i<localStorage.length;i++){
    const key=localStorage.key(i)||'';
@@ -259,6 +272,8 @@ function pendingYears(){
 }
 function save(operation){
  if(same(lastSavedSnapshot,s))return;
+ const rollback=error=>{s=deep(lastSavedSnapshot);setSyncStatus('Speicherfehler – Änderung nicht gespeichert',false);throw error};
+ const confirmed=()=>{lastSavedSnapshot=deep(s);setSyncStatus('Lokal gespeichert',false);if(IS_PRODUCTION_DEPLOYMENT&&navigator.onLine)queueCloudSave()};
  try{
    const previous=readYearRecord(s.year);
    markLocalChanges(lastSavedSnapshot,s);
@@ -271,15 +286,10 @@ function save(operation){
      for(const key of new Set([...before.keys(),...after.keys()]))if(key&&!same(before.get(key),after.get(key)))targets.push({label,id:key});
    }
    const customer=operation&&(s.reservations||[]).find(r=>r.id===operation.reservationId)?.name;
-   writeLocal(s,[...(previous?.pending||[]),id],{details:{...previous?.details,[id]:{at:nowIso(),targets,operation,customer}}});
- }catch(error){
-   s=deep(lastSavedSnapshot);
-   setSyncStatus('Speicherfehler – Änderung nicht gespeichert',false);
-   throw error;
- }
- lastSavedSnapshot=deep(s);
- setSyncStatus('Lokal gespeichert',false);
- if(IS_PRODUCTION_DEPLOYMENT&&navigator.onLine)queueCloudSave();
+   const result=writeLocal(s,[...(previous?.pending||[]),id],{details:{...previous?.details,[id]:{at:nowIso(),targets,operation,customer}}});
+   if(result?.then)return result.then(confirmed,rollback);
+ }catch(error){return rollback(error)}
+ confirmed();
 }
 function queueCloudSave(){
  clearTimeout(cloudTimer);
@@ -530,10 +540,11 @@ const stockConflictHelp={
  WM_STOCK_INVALID_SHAPE:'Der Datenstand kann nicht sicher übertragen werden. Lokale Sicherung exportieren und den Stand prüfen lassen.',
  WM_STOCK_INVALID_RESERVATION:'Reservierung und Verlauf prüfen. Lokalen Stand vor einer Korrektur sichern.'
 };
-function holdSyncConflict(year,code,ids,cause=''){
+async function holdSyncConflict(year,code,ids,cause=''){
+ await awaitJournalIdle();
  const latest=readYearRecord(year);
  if(!latest)return;
- writeLocal(latest.state,latest.pending,{conflict:{code,ids:ids.filter(id=>latest.pending.includes(id)),cause,at:nowIso()}});
+ await writeLocal(latest.state,latest.pending,{conflict:{code,ids:ids.filter(id=>latest.pending.includes(id)),cause,at:nowIso()}});
 }
 function cloudCandidate(local,remote,row,year,operations){
  const merged=remote?(!local||isPristineLocalState(local)?remote:mergeStates(local,row.data,year,row.updated_at)):local;
@@ -555,6 +566,8 @@ function deletedPurchaseConflicts(record,remote,ids){
 }
 async function syncYear(year,retryConflict=false){
  for(let attempt=0;attempt<4;attempt++){
+   await awaitJournalIdle();
+   if(globalThis.WMJournalBridge?.error())throw globalThis.WMJournalBridge.error();
    const stored=readYearRecord(year);
    const local=stored?.state||archivedYear(year)||(Number(s.year)===year?lastSavedSnapshot:null);
    const pending=stored?.pending||[];
@@ -570,15 +583,15 @@ async function syncYear(year,retryConflict=false){
    const remote=row?normalizeState(row.data,year,row.data?._sync?.migratedAt||row.updated_at):null;
    const productionIds=pendingProductionIds(stored,pending);
    if(productionIds.length&&productionOffsetsDiffer(local,remote)){
-     holdSyncConflict(year,'WM_PRODUCTION_HISTORY_MISMATCH',productionIds);return 'conflict';
+     await holdSyncConflict(year,'WM_PRODUCTION_HISTORY_MISMATCH',productionIds);return 'conflict';
    }
    const conflicts=deletedPurchaseConflicts(stored,remote,pending);
-   if(conflicts.length){holdSyncConflict(year,'WM_PURCHASE_DELETED',conflicts);return 'conflict'}
+   if(conflicts.length){await holdSyncConflict(year,'WM_PURCHASE_DELETED',conflicts);return 'conflict'}
    let merged;
    try{merged=cloudCandidate(local,remote,row,year,operations)}
    catch(error){
      if(!error.reservationOperation)throw error;
-     holdSyncConflict(year,'WM_STOCK_STALE_RESERVATION',[error.reservationOperation],error.message);
+     await holdSyncConflict(year,'WM_STOCK_STALE_RESERVATION',[error.reservationOperation],error.message);
      return 'conflict';
    }
    let acknowledged=row?.updated_at||'';
@@ -593,13 +606,14 @@ async function syncYear(year,retryConflict=false){
        saved=await cloudRequest(row?query+'&workspace_id=eq.'+encodeURIComponent(workspaceId())+'&year=eq.'+year+'&updated_at=eq.'+encodeURIComponent(acknowledged):query,{...options,method:row?'PATCH':'POST'});
      }catch(error){
        let code;try{code=JSON.parse(error.detail).message}catch{}
-       if(Object.hasOwn(stockConflictHelp,code)){holdSyncConflict(year,code,pending);return 'conflict'}
+       if(Object.hasOwn(stockConflictHelp,code)){await holdSyncConflict(year,code,pending);return 'conflict'}
        if(error.status===409)continue;
        throw error;
      }
      if(!saved?.[0]?.updated_at)continue;
      acknowledged=saved[0].updated_at;
    }
+   await awaitJournalIdle();
    const latest=readYearRecord(year);
    const remaining=(latest?.pending||[]).filter(id=>!pending.includes(id));
    const concurrent=remaining.length>0;
@@ -624,7 +638,7 @@ async function syncYear(year,retryConflict=false){
      }
    }
    if(concurrent&&latest.state._sync?.lastLocalChange)next._sync.lastLocalChange=latest.state._sync.lastLocalChange;
-   writeLocal(next,remaining,{conflict,cloudRevision:acknowledged,cloudWorkspaceId:workspaceId(),cloudImportPending:false,details:Object.fromEntries(remaining.filter(id=>latest?.details?.[id]).map(id=>[id,latest.details[id]]))});
+   await writeLocal(next,remaining,{conflict,cloudRevision:acknowledged,cloudWorkspaceId:workspaceId(),cloudImportPending:false,details:Object.fromEntries(remaining.filter(id=>latest?.details?.[id]).map(id=>[id,latest.details[id]]))});
    if(acknowledged&&!remaining.length)updateDeviceDiagnostics({lastConfirmedAt:nowIso(),confirmedYear:year,confirmedCloudRevision:acknowledged},true);
    if(Number(s.year)===year){s=next;lastSavedSnapshot=deep(s);requestBackgroundRender()}
    cloudStamps.set(year,acknowledged);
@@ -641,6 +655,7 @@ function hasRetryableWork(){
 }
 function saveCloudState(){return initCloud(true)}
 async function initCloud(force=false,resetRetries=false){
+ if(globalThis.WMJournalBridge?.error()){setSyncStatus('Lokales Journal gesperrt – Sicherung exportieren',false);return}
  if(!IS_PRODUCTION_DEPLOYMENT){cloudReady=false;setSyncStatus('Vorschau – isolierter lokaler Testbestand',false);return}
  if(!workspaceId()){cloudReady=false;setSyncStatus('Kein bestätigter Arbeitsbereich – Daten bleiben lokal',false);return}
  if(syncInFlight){if(force)syncAgain=true;return}
@@ -676,9 +691,9 @@ document.addEventListener?.('visibilitychange',()=>{if(document.visibilityState=
 addEventListener('offline',()=>{clearTimeout(cloudRetryTimer);cloudRetryTimer=null;clearTimeout(cloudTimer);cloudTimer=null;cloudReady=false;setSyncStatus('Offline – lokal gespeichert',false)});
 function archivedYear(year){
  try{
-   const raw=readYearRecord(year)?.state||JSON.parse(localStorage.getItem(YEAR_KEY_PREFIX+year)||'null');
+   const raw=readYearRecord(year)?.state||(globalThis.WMJournalBridge?null:JSON.parse(localStorage.getItem(YEAR_KEY_PREFIX+year)||'null'));
    return raw?normalizeState(raw,year):null;
- }catch(e){return null}
+ }catch(e){if(globalThis.WMJournalBridge)throw e;return null}
 }
 function freshYear(year){
  const x=normalizeState(null,year);
@@ -687,23 +702,24 @@ function freshYear(year){
  return x;
 }
 function availableYears(){
- const years=new Set([Number(s.year)]);
- for(let i=0;i<localStorage.length;i++){
+ const years=new Set([Number(s.year),...(globalThis.WMJournalBridge?.years()||[])]);
+ for(let i=0;!globalThis.WMJournalBridge&&i<localStorage.length;i++){
    const k=localStorage.key(i);
    for(const prefix of [YEAR_KEY_PREFIX,PENDING_YEAR_PREFIX])if(k&&k.startsWith(prefix)){const y=Number(k.slice(prefix.length));if(y)years.add(y)}
  }
  years.add(Number(s.year)-1);years.add(Number(s.year)+1);
  return [...years].filter(y=>y>=2020&&y<=2100).sort((a,b)=>b-a);
 }
-function switchYear(year){
+async function switchYear(year){
  year=Number(year); if(year===Number(s.year))return;
  if(globalThis.beforeFormNavigation&&!beforeFormNavigation()){
    $('activeYearSelect').value=String(s.year);return;
  }
- save();
+ await awaitJournalIdle();
+ await save();
  const existing=archivedYear(year);
  const next=existing||freshYear(year);
- writeLocal(next,undefined,existing&&!readYearRecord(year)?{cloudImportPending:true}:{});
+ await writeLocal(next,undefined,existing&&!readYearRecord(year)?{cloudImportPending:true}:{});
  localStorage.setItem(ACTIVE_YEAR_KEY,String(year));
  s=next;
  saleDraft={cookie:0,horn:0,mixed:0};

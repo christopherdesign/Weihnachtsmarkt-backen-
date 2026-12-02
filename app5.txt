@@ -72,9 +72,9 @@
      const card=document.createElement('div');card.className='card';card.id='energyAdminCard';
      card.innerHTML='<div class="section-title"><h2>⚡ Energie & Geräte</h2><span class="pill">je Familie</span></div><div id="familyPowerPrices"></div><div class="sep"></div><h3>Geräte verwalten</h3><div id="deviceAdminList"></div><div class="sep"></div><div class="row"><div class="c3 sm12"><label>Familie</label><select id="newDeviceFamily"></select></div><div class="c3 sm12"><label>Gerätetyp</label><select id="newDeviceType"><option>Backofen</option><option>Hörncheneisen</option><option>Küchenmaschine</option><option>Herd</option><option>Sonstiges</option></select></div><div class="c3 sm12"><label>Gerätename</label><input id="newDeviceName" placeholder="z. B. Kenwood Chef XL"></div><div class="c3 sm12"><label>Leistung (W)</label><input id="newDeviceWatts" type="number" min="1" step="1"></div><div class="c12"><button class="primary" id="addEnergyDevice">+ Gerät hinzufügen</button></div></div>';
      settings.insertBefore(card,settings.children[1]||null);
-     $('addEnergyDevice').onclick=()=>{const name=$('newDeviceName').value.trim(),watts=Math.max(1,n($('newDeviceWatts').value));if(!name)return alert('Bitte einen Gerätenamen eintragen.');cfg().devices.push({id:makeId('device'),family:$('newDeviceFamily').value,type:$('newDeviceType').value,name,watts,running:false,startAt:null});$('newDeviceName').value='';$('newDeviceWatts').value='';save();render()};
-     card.addEventListener('input',e=>{const id=e.target.dataset.devid,field=e.target.dataset.field;if(id&&field){const d=cfg().devices.find(x=>x.id===id);if(d){d[field]=field==='watts'?Math.max(1,n(e.target.value)):e.target.value;save()}}if(e.target.dataset.pricefam){cfg().prices[e.target.dataset.pricefam]=n(e.target.value);save()}});
-     card.addEventListener('click',e=>{const id=e.target.dataset.deldev;if(id){const d=cfg().devices.find(x=>x.id===id);if(d?.running)return alert('Laufendes Gerät zuerst stoppen.');if(confirm('Gerät wirklich löschen? Bereits protokollierte Energiekosten bleiben erhalten.')){cfg().devices=cfg().devices.filter(x=>x.id!==id);save();render()}}});
+     $('addEnergyDevice').onclick=async ()=>{const name=$('newDeviceName').value.trim(),watts=Math.max(1,n($('newDeviceWatts').value));if(!name)return alert('Bitte einen Gerätenamen eintragen.');cfg().devices.push({id:makeId('device'),family:$('newDeviceFamily').value,type:$('newDeviceType').value,name,watts,running:false,startAt:null});await save();$('newDeviceName').value='';$('newDeviceWatts').value='';render()};
+     card.addEventListener('input',async e=>{const id=e.target.dataset.devid,field=e.target.dataset.field;if(id&&field){const d=cfg().devices.find(x=>x.id===id);if(d){d[field]=field==='watts'?Math.max(1,n(e.target.value)):e.target.value;await save()}}if(e.target.dataset.pricefam){cfg().prices[e.target.dataset.pricefam]=n(e.target.value);await save()}});
+     card.addEventListener('click',async e=>{const id=e.target.dataset.deldev;if(id){const d=cfg().devices.find(x=>x.id===id);if(d?.running)return alert('Laufendes Gerät zuerst stoppen.');if(confirm('Gerät wirklich löschen? Bereits protokollierte Energiekosten bleiben erhalten.')){cfg().devices=cfg().devices.filter(x=>x.id!==id);await save();render()}}});
    }
    const grid=$('energy')?.querySelector('.grid');
    if(grid&&!$('dynamicEnergy')){
@@ -82,15 +82,15 @@
      const wrap=document.createElement('div');wrap.id='dynamicEnergy';wrap.style.display='contents';
      grid.appendChild(wrap);
      grid.firstElementChild.querySelector('.note').innerHTML='Jede Familie hat einen eigenen Strompreis. Leistung, Gerätename und Gerätetyp werden separat gepflegt. Beim Stoppen werden <strong>Familie, Gerät, Wattzahl und Strompreis</strong> fest im Protokoll gespeichert.';
-     wrap.addEventListener('change',e=>{
+     wrap.addEventListener('change',async e=>{
        const editField=e.target.dataset.logField,editForm=e.target.closest('.energy-log-edit');
        if(editForm&&(editField==='start'||editField==='end')){const start=editForm.querySelector('[data-log-field="start"]')?.value,end=editForm.querySelector('[data-log-field="end"]')?.value,duration=editForm.querySelector('[data-log-field="duration"]');if(start&&end&&duration){const [sh,sm]=start.split(':').map(Number),[eh,em]=end.split(':').map(Number);let mins=(eh*60+em)-(sh*60+sm);if(mins<0)mins+=1440;duration.value=Math.max(1,mins)}}
        if(editForm&&editField==='ironCount'){const d=cfg().devices.find(x=>x.id===editForm.querySelector('[data-log-field="deviceId"]')?.value),watts=editForm.querySelector('[data-log-field="watts"]');if(d?.type==='Hörncheneisen'&&watts)watts.value=effectiveWatts(d,e.target.value)}
        const editDeviceId=e.target.dataset.logeditdevice;
        if(editDeviceId){const d=cfg().devices.find(x=>x.id===e.target.value),form=e.target.closest('.energy-log-edit');if(d&&form){const family=form.querySelector('[data-log-field="family"]'),watts=form.querySelector('[data-log-field="watts"]'),price=form.querySelector('[data-log-field="powerPrice"]'),iron=form.querySelector('.energy-log-iron');if(family)family.value=d.family;if(watts)watts.value=effectiveWatts(d,form.querySelector('[data-log-field="ironCount"]')?.value);if(price)price.value=famPrice(d.family);if(iron)iron.hidden=d.type!=='Hörncheneisen'}return}
-       const id=e.target.dataset.ironcount;if(!id)return;const d=cfg().devices.find(x=>x.id===id);if(d){d.ironCount=ironCount(d,e.target.value);save();render()}
+       const id=e.target.dataset.ironcount;if(!id)return;const d=cfg().devices.find(x=>x.id===id);if(d){d.ironCount=ironCount(d,e.target.value);await save();render()}
      });
-     wrap.addEventListener('click',e=>{
+     wrap.addEventListener('click',async e=>{
        const saveLogId=e.target.dataset.logsave,deleteLogId=e.target.dataset.logdelete;
        if(saveLogId){
          const l=(s.energyLogs||[]).find(x=>x.id===saveLogId),form=e.target.closest('.energy-log-edit');
@@ -100,9 +100,9 @@
          if(!d||d.family!==family||!date||minutes<=0||watts<=0||powerPrice<0)return alert('Bitte ein Gerät der ausgewählten Familie sowie Datum, Dauer, Wattzahl und Strompreis angeben.');
          const values=energyValues(minutes,watts,powerPrice);l.device='custom';l.deviceId=d.id;l.deviceType=d.type;l.deviceName=d.name;l.family=family;l.date=date;l.endDate=calculatedEndDate(date,start,end);l.start=start;l.end=end;l.durationMs=Math.round(minutes*60000);l.watts=watts;l.powerPrice=powerPrice;l.kwh=values.kwh;l.cost=values.cost;l.updatedAt=nowIso();
          if(d.type==='Hörncheneisen')l.ironCount=ironCount(d,field('ironCount')?.value);else delete l.ironCount;
-         save();formRenderGuard.finish();render();return;
+         await save();formRenderGuard.finish();render();return;
        }
-       if(deleteLogId){const l=(s.energyLogs||[]).find(x=>x.id===deleteLogId);if(l&&confirm('Diesen Energieeintrag wirklich löschen?')){s.energyLogs=s.energyLogs.filter(x=>x.id!==deleteLogId);save();render()}return}
+       if(deleteLogId){const l=(s.energyLogs||[]).find(x=>x.id===deleteLogId);if(l&&confirm('Diesen Energieeintrag wirklich löschen?')){s.energyLogs=s.energyLogs.filter(x=>x.id!==deleteLogId);await save();render()}return}
        if(e.target.id==='addFlexibleEnergyLog'){
          const d=manualDevices.find(x=>x.id===$('flexLogDevice').value),family=$('flexLogFamily').value,date=$('flexLogDate').value,start=$('flexLogStart').value,end=$('flexLogEnd').value;
          if(!d||!date||!start||!end)return alert('Bitte Gerät, Datum, Start- und Endzeit auswählen.');
@@ -112,13 +112,13 @@
          const minutes=logMinutes({start,end}),watts=$('flexLogWatts').valueAsNumber,price=$('flexLogPowerPrice').valueAsNumber;
          if(minutes<=0||!Number.isFinite(watts)||watts<=0||!Number.isFinite(price)||price<0)return alert('Bitte positive Laufzeit und Wattzahl sowie einen nichtnegativen Strompreis angeben.');
          s.energyLogs.push(makeEnergyLog(d,{family,date,start,end,minutes,count,watts,price}));
-         save();formRenderGuard.finish();resetDraft=true;render();return;
+         await save();formRenderGuard.finish();resetDraft=true;render();return;
        }
        const id=e.target.dataset.start||e.target.dataset.stop||e.target.dataset.reset;if(!id)return;const d=cfg().devices.find(x=>x.id===id);if(!d)return;
        if(e.target.dataset.start){if(!visibleEnergyDevices(cfg().devices).includes(d))return render();if(!d.running){d.running=true;d.startAt=Date.now();d.runIronCount=d.type==='Hörncheneisen'?ironCount(d):undefined;d.runWatts=effectiveWatts(d,d.runIronCount);d.runPowerPrice=famPrice(d.family);d.runFamily=d.family;d.runDeviceName=d.name;d.runDeviceType=d.type}}
        else if(e.target.dataset.stop){if(d.running){const end=Date.now(),start=d.startAt||end,minutes=Math.max(0,end-start)/60000,count=d.type==='Hörncheneisen'?runCount(d):undefined,log=makeEnergyLog(d,{family:d.runFamily||d.family,date:localDateTime(start).date,start:localDateTime(start).time,end:localDateTime(end).time,minutes,count,watts:runWatts(d),price:runPrice(d)});log.deviceName=d.runDeviceName||d.name;log.deviceType=d.runDeviceType||d.type;s.energyLogs.push(log);clearRun(d)}}
        else if(e.target.dataset.reset&&confirm('Laufzeit ohne Protokolleintrag zurücksetzen?'))clearRun(d)
-       save();render()
+       await save();render()
      });
    }
    if(!$('energyFamilySummary')){
@@ -175,7 +175,7 @@
    $('flexEnergyLog').querySelectorAll('.energy-log-edit').forEach((form,i)=>{form.dataset.recordVersion=logs[i]._updatedAt||logs[i].updatedAt||''});
    const by=energyByFamily();$('energyFamilySummaryBody').innerHTML=[s.family1,s.family2].map(f=>'<div class="compare"><div class="l">'+esc(f)+'</div><div class="v money">'+eur(by[f])+'</div><div class="muted">Stromkosten</div></div>').join('');
    const qs=document.querySelector('#home .quickstart');if(qs)qs.innerHTML=visibleDevices.map(d=>'<button class="primary quickbtn" data-qdev="'+d.id+'">'+icon(d.type)+' '+esc(d.name)+'<small>'+esc(d.family)+' · '+(d.running?'läuft '+fmt(devElapsed(d)):effectiveWatts(d).toLocaleString('de-DE')+' W')+'</small></button>').join('');
-   qs?.querySelectorAll('[data-qdev]').forEach(b=>b.onclick=()=>{const devices=cfg().devices;const d=visibleEnergyDevices(devices).find(x=>x.id===b.dataset.qdev);if(d&&!d.running){d.running=true;d.startAt=Date.now();d.runIronCount=d.type==='Hörncheneisen'?ironCount(d):undefined;d.runWatts=effectiveWatts(d,d.runIronCount);d.runPowerPrice=famPrice(d.family);d.runFamily=d.family;d.runDeviceName=d.name;d.runDeviceType=d.type;save()}openPage(document.querySelector('[data-page="energy"]'));render()});
+   qs?.querySelectorAll('[data-qdev]').forEach(b=>b.onclick=async ()=>{const devices=cfg().devices;const d=visibleEnergyDevices(devices).find(x=>x.id===b.dataset.qdev);if(d&&!d.running){d.running=true;d.startAt=Date.now();d.runIronCount=d.type==='Hörncheneisen'?ironCount(d):undefined;d.runWatts=effectiveWatts(d,d.runIronCount);d.runPowerPrice=famPrice(d.family);d.runFamily=d.family;d.runDeviceName=d.name;d.runDeviceType=d.type;await save()}openPage(document.querySelector('[data-page="energy"]'));render()});
  }
  render=function(){oldRender();renderFlexibleEnergy()};
  render();

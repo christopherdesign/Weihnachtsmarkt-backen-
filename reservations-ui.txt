@@ -44,22 +44,22 @@ if(globalThis.Reservations){
  const fields=(q={},max={})=>'<div class="row">'+Reservations.products.map(k=>'<label class="c4 sm12">'+captions[k]+'<input type="number" min="0" step="1" name="'+k+'" value="'+(q[k]||0)+'" '+(max[k]===undefined?'':'max="'+max[k]+'"')+' required></label>').join('')+'</div>';
  const quantities=form=>Object.fromEntries(Reservations.products.map(k=>[k,Number(form.elements[k].value)]));
  const message=t=>{$('reserveMessage').textContent=t};
- function run(cmd){
+ async function run(cmd){
    if(!reservationsWritable()){message('Reservierungen sind bis zur sicheren Geräteumstellung schreibgeschützt.');return false}
    try{
      const operation={id:makeId('reservation-op'),at:nowIso(),...cmd};
      const next=Reservations.apply(s,operation);
-     s=next;save(operation);
+     s=next;await save(operation);
    }catch(error){message(error.message);return false}
    formRenderGuard.finish();render();message('Vorgang lokal gespeichert.');
    return true;
  }
  $('reserveCreate').innerHTML='<div class="row"><label class="c4 sm12">Kundenname<input name="customer" maxlength="120" required></label><label class="c4 sm12">Datum<input type="date" name="date" required></label><label class="c4 sm12">Abholtermin (optional)<input name="pickup" type="date"></label></div><label>Bemerkung (optional)<input name="note" maxlength="300"></label>'+fields()+'<button type="submit" class="primary">Reservierung anlegen</button>';
  $('reserveCreate').elements.date.value=localToday();
- $('reserveCreate').onsubmit=event=>{
+ $('reserveCreate').onsubmit=async event=>{
    event.preventDefault();
    const form=event.currentTarget,f=form.elements;
-   if(run({type:'create',reservationId:makeId('reservation'),name:f.customer.value,date:f.date.value,pickupDate:f.pickup.value,note:f.note.value,quantities:quantities(form)})){
+   if(await run({type:'create',reservationId:makeId('reservation'),name:f.customer.value,date:f.date.value,pickupDate:f.pickup.value,note:f.note.value,quantities:quantities(form)})){
      form.reset();f.date.value=localToday();
    }
  };
@@ -79,16 +79,16 @@ if(globalThis.Reservations){
      if(Reservations.products.some(k=>record.open[k]>0)){
        const form=document.createElement('form');
        form.innerHTML=fields({},record.open)+'<div class="actions"><button class="primary" value="pickup">Abholung buchen</button><button class="secondary" value="cancel">Mengen stornieren</button></div>';
-       form.onsubmit=event=>{
+       form.onsubmit=async event=>{
          event.preventDefault();
          const type=event.submitter.value;
          if(type==='cancel'&&!confirm('Ausgewählte Restmengen stornieren?'))return;
-         submit(type,{quantities:quantities(form),date:localToday(),priceCents:Object.fromEntries(Reservations.products.map(k=>[k,Math.round(n(s.salePrices[k])*100)]))});
+         await submit(type,{quantities:quantities(form),date:localToday(),priceCents:Object.fromEntries(Reservations.products.map(k=>[k,Math.round(n(s.salePrices[k])*100)]))});
        };
        item.append(form);
        const cancel=document.createElement('button');
        cancel.type='button';cancel.className='secondary';cancel.textContent='Alle offenen Mengen stornieren';
-       cancel.onclick=()=>{if(confirm('Alle offenen Mengen stornieren? Bereits abgeholte Mengen bleiben verkauft.'))submit('cancel',{quantities:record.open})};
+       cancel.onclick=async()=>{if(confirm('Alle offenen Mengen stornieren? Bereits abgeholte Mengen bleiben verkauft.'))await submit('cancel',{quantities:record.open})};
        item.append(cancel);
      }
      const details=document.createElement('details');
@@ -96,10 +96,10 @@ if(globalThis.Reservations){
      const edit=document.createElement('form');
      const sold=Reservations.fulfilled(record);
      edit.innerHTML='<div class="row"><label class="c4 sm12">Kundenname<input name="customer" maxlength="120" required value="'+esc(record.name)+'"></label><label class="c4 sm12">Reservierungsdatum<input name="date" type="date" required value="'+esc(record.date)+'"></label><label class="c4 sm12">Geplanter Abholtermin<input name="pickup" type="date" value="'+esc(record.pickupDate||'')+'"></label></div><label>Bemerkungen<input name="note" maxlength="300" value="'+esc(record.note||'')+'"></label><p class="muted">Gesamtmengen (abgeholt + offen). Bereits abgeholt: '+Reservations.products.map(k=>captions[k]+': '+sold[k]).join(' · ')+'</p>'+fields(Reservations.reservedTotal(record))+'<button class="secondary">Reservierung speichern</button>';
-     edit.onsubmit=event=>{
+     edit.onsubmit=async event=>{
        event.preventDefault();
        const f=edit.elements;
-       submit('edit',{name:f.customer.value,date:f.date.value,pickupDate:f.pickup.value,note:f.note.value,quantities:quantities(edit)});
+       await submit('edit',{name:f.customer.value,date:f.date.value,pickupDate:f.pickup.value,note:f.note.value,quantities:quantities(edit)});
      };
      details.append(edit); item.append(details);
      for(const pickup of record.pickups){
@@ -108,7 +108,7 @@ if(globalThis.Reservations){
        item.append(line);
        if(!pickup.voidedAt){
          const button=document.createElement('button');button.className='secondary';button.textContent='Abholung korrigieren';
-         button.onclick=()=>{const reason=prompt('Korrekturgrund:');if(reason?.trim())submit('reverse',{pickupId:pickup.id,reason})};
+         button.onclick=async()=>{const reason=prompt('Korrekturgrund:');if(reason?.trim())await submit('reverse',{pickupId:pickup.id,reason})};
          item.append(button);
        }
      }

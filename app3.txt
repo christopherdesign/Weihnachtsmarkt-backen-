@@ -94,7 +94,7 @@ function deferFullRender(){
  clearTimeout(deferredRenderTimer);
  deferredRenderTimer=setTimeout(()=>{deferredRenderTimer=null;requestBackgroundRender()},180);
 }
-function updateShop(e){
+async function updateShop(e){
  const id=e.target.closest('[data-shop-id]')?.dataset.shopId,a=e.target.dataset.action;
  if(!id||!a)return;
  // A checkbox produces click, input and change; a numeric field can also
@@ -114,7 +114,7 @@ function updateShop(e){
  else if(a==='unitPrice'){item.unitPrice=n(e.target.value);item.cost=item.qty*item.unitPrice}
  if(['plus','minus','done'].includes(a)){
    item.cost=item.qty*item.unitPrice;
-   save();
+   await save();
    // Update the visible row and any mirrored list without detaching focused
    // inputs or the checkbox. No wholesale shopping-list rebuild on a tap.
    for(const row of document.querySelectorAll('[data-shop-id]')){
@@ -125,16 +125,16 @@ function updateShop(e){
      row.classList.toggle('done',!!item.done);
    }
    deferFullRender();
- }else if(a==='del'){save();renderShop();deferFullRender()}else{
-   save();
+ }else if(a==='del'){await save();renderShop();deferFullRender()}else{
+   await save();
    $('costKpi').textContent=eur(shopTotal());if($('shopCost'))$('shopCost').textContent=eur(shopTotal())+' erfasst';
  }
 }
 if($('homeShopList')){$('homeShopList').addEventListener('change',updateShop);$('homeShopList').addEventListener('input',updateShop);$('homeShopList').addEventListener('click',updateShop);}
 $('fullShopList').addEventListener('change',updateShop);$('fullShopList').addEventListener('input',updateShop);$('fullShopList').addEventListener('click',updateShop);
-$('baseIngredients').onclick=e=>{
+$('baseIngredients').onclick=async e=>{
  const id=e.target.dataset.bi,i=id?s.shopping.findIndex(item=>item.id===id):-1;
- if(i>=0){s.shopping.splice(i,1);save();render()}
+ if(i>=0){s.shopping.splice(i,1);await save();render()}
 };
 
 function openPage(button){
@@ -152,13 +152,13 @@ document.querySelectorAll('.tab').forEach(b=>{
 });
 for(let i=1;i<=12;i++){ $('ironCount').insertAdjacentHTML('beforeend',`<option value="${i}">${i} Eisen</option>`); $('logIronCount').insertAdjacentHTML('beforeend',`<option value="${i}">${i}</option>`); }
 
-function addItem(){
+async function addItem(){
  const name=$('newName').value.trim()||'Neuer Artikel';
  s.shopping.push({id:makeId('shop'),name,qty:1,unit:'Stück',unitPrice:n($('newCost').value),cost:n($('newCost').value),done:false,buyerKey:s.purchase.buyerKey,buyer:purchasePartyLabel({buyerKey:s.purchase.buyerKey}),store:s.purchase.store,purchaseDate:s.purchase.date});
- save();['newName','newCost'].forEach(id=>$(id).value='');formRenderGuard.finish();render();
+ await save();['newName','newCost'].forEach(id=>$(id).value='');formRenderGuard.finish();render();
 }
 $('addShop').onclick=addItem;
-if($('homeAdd'))$('homeAdd').onclick=()=>{openPage(document.querySelector('[data-page="shop"]'));$('newName').focus()};
+if($('homeAdd'))$('homeAdd').onclick=async ()=>{openPage(document.querySelector('[data-page="shop"]'));$('newName').focus()};
 
 function imageFromFile(file){
  return new Promise((resolve,reject)=>{
@@ -203,7 +203,7 @@ $('receiptPhoto').onchange=async e=>{
  catch(error){pendingReceiptPhoto=null;e.target.value='';status.textContent=error.message;alert(error.message)}
  renderPurchaseDraft();
 };
-$('removeReceiptPhoto').onclick=()=>{pendingReceiptPhoto=null;$('receiptPhoto').value='';$('purchaseSaveStatus').textContent='Bon-Foto entfernt.';renderPurchaseDraft()};
+$('removeReceiptPhoto').onclick=async ()=>{pendingReceiptPhoto=null;$('receiptPhoto').value='';$('purchaseSaveStatus').textContent='Bon-Foto entfernt.';renderPurchaseDraft()};
 $('savePurchase').onclick=async()=>{
  const selected=s.shopping.filter(item=>item.done&&item.pendingPurchase&&Math.max(0,Math.round(n(item.qty)))>0);
  const status=$('purchaseSaveStatus');
@@ -217,11 +217,11 @@ $('savePurchase').onclick=async()=>{
  s.purchaseEntries=s.purchaseEntries||[];s.purchaseEntries.push(entry);
  selected.forEach(item=>{item.qty=0;item.unitPrice=0;item.cost=0;item.done=false;item.pendingPurchase=false;item.purchaseDate=date;item.buyerKey=buyerKey;item.buyer=entry.buyer;item.store=store});
  s.purchase.date=date;
- try{save()}catch(error){status.textContent='Einkauf konnte nicht lokal gespeichert werden. Entwurf und Bon-Foto bleiben erhalten.';return}
+ try{await save()}catch(error){status.textContent='Einkauf konnte nicht lokal gespeichert werden. Entwurf und Bon-Foto bleiben erhalten.';return}
  pendingReceiptPhoto=null;$('receiptPhoto').value='';formRenderGuard.finish();render();
  status.textContent='Einkauf lokal gespeichert. Den Cloud-Status zeigt die Anzeige oben.';
 };
-$('purchaseHistory').addEventListener('submit',event=>{
+$('purchaseHistory').addEventListener('submit',async event=>{
  const form=event.target.closest('form[data-purchase-edit]');if(!form)return;
  event.preventDefault();
  const message=form.querySelector('[data-purchase-message]'), entry=(s.purchaseEntries||[]).find(e=>e.id===form.dataset.purchaseEdit);
@@ -248,22 +248,22 @@ $('purchaseHistory').addEventListener('submit',event=>{
    corrections:[...(entry.corrections||[]),correction]};
  if(settlement)next.settlementFrom=kind;else delete next.settlementFrom;
  s.purchaseEntries=s.purchaseEntries.map(e=>e.id===entry.id?next:e);
- try{save()}catch(error){message.textContent='Konnte nicht lokal speichern. Der Entwurf bleibt erhalten.';return}
+ try{await save()}catch(error){message.textContent='Konnte nicht lokal speichern. Der Entwurf bleibt erhalten.';return}
  formRenderGuard.finish();render();
 });
-$('purchaseHistory').onclick=e=>{
+$('purchaseHistory').onclick=async e=>{
  const id=e.target.dataset.purchasedel;if(!id)return;
- if(confirm('Diesen Einkaufsnachweis wirklich löschen? Der Betrag wird dann auch aus den Kosten entfernt.')){s.purchaseEntries=s.purchaseEntries.filter(x=>x.id!==id);save();render()}
+ if(confirm('Diesen Einkaufsnachweis wirklich löschen? Der Betrag wird dann auch aus den Kosten entfernt.')){s.purchaseEntries=s.purchaseEntries.filter(x=>x.id!==id);await save();render()}
 };
 
-function bind(id,fn){$(id).addEventListener('input',e=>{fn(e.target.value);save();requestBackgroundRender()})}
+function bind(id,fn){$(id).addEventListener('input',async e=>{fn(e.target.value);await save();requestBackgroundRender()})}
 
 $('activeYearSelect').onchange=e=>switchYear(e.target.value);
-$('compareYearSelect').onchange=e=>{compareYear=Number(e.target.value);renderYearComparison()};
+$('compareYearSelect').onchange=async e=>{compareYear=Number(e.target.value);renderYearComparison()};
 
-$('buyer').onchange=e=>{s.purchase.buyerKey=e.target.value;s.purchase.buyer=purchasePartyLabel({buyerKey:e.target.value});save()};bind('store',v=>s.purchase.store=v);bind('purchaseDate',v=>s.purchase.date=v);
+$('buyer').onchange=async e=>{s.purchase.buyerKey=e.target.value;s.purchase.buyer=purchasePartyLabel({buyerKey:e.target.value});await save()};bind('store',v=>s.purchase.store=v);bind('purchaseDate',v=>s.purchase.date=v);
 bind('hornBatches',v=>s.planning.hornBatches=n(v));bind('cookieBatches',v=>s.planning.cookieBatches=n(v));bind('cookieKg',v=>s.planning.cookieKg=n(v));bind('chocPerKg',v=>s.planning.chocPerKg=n(v));
-$('toShopping').onclick=()=>{recipeNeeds().filter(x=>!x.notShopping).forEach(r=>{let q=s.shopping.find(x=>x.name===r.name);if(q){q.done=false}else{s.shopping.push({name:r.name,qty:0,unit:'Stück',unitPrice:0,cost:0,done:false})}});save();render();openPage(document.querySelector('[data-page="shop"]'))};
+$('toShopping').onclick=async ()=>{recipeNeeds().filter(x=>!x.notShopping).forEach(r=>{let q=s.shopping.find(x=>x.name===r.name);if(q){q.done=false}else{s.shopping.push({name:r.name,qty:0,unit:'Stück',unitPrice:0,cost:0,done:false})}});await save();render();openPage(document.querySelector('[data-page="shop"]'))};
 
 bind('family1',v=>s.family1=v);bind('family2',v=>s.family2=v);
 bind('powerPrice',v=>s.powerPrice=n(v));
@@ -274,7 +274,7 @@ bind('settingOvenWatts',v=>s.oven.watts=Math.max(1,n(v)));
 bind('settingIronWatts',v=>s.iron.wattsEach=Math.max(1,n(v)));
 bind('settingMachineWatts',v=>s.machine.watts=Math.max(1,n(v)));
 bind('settingStoveWatts',v=>s.stove.watts=Math.max(1,n(v)));
-$('ironCount').onchange=e=>{s.iron.count=Number(e.target.value);save();render()};
+$('ironCount').onchange=async e=>{s.iron.count=Number(e.target.value);await save();render()};
 
 function two(v){return String(v).padStart(2,'0')}
 function localDateTime(ms){
@@ -300,14 +300,14 @@ function stopAndArchiveEnergy(device){
  d.running=false;d.startAt=null;d.elapsed=0;
 }
 
-$('ovenStart').onclick=()=>{if(!s.oven.running){s.oven.running=true;s.oven.startAt=Date.now();save();render()}};
-$('ovenStop').onclick=()=>{stopAndArchiveEnergy('oven');save();render()};$('ovenReset').onclick=()=>{if(confirm('Backofen-Zeit auf 0 setzen?')){s.oven.elapsed=0;s.oven.running=false;s.oven.startAt=null;save();render()}};
-$('ironStart').onclick=()=>{if(!s.iron.running){s.iron.running=true;s.iron.startAt=Date.now();save();render()}};
-$('ironStop').onclick=()=>{stopAndArchiveEnergy('iron');save();render()};$('ironReset').onclick=()=>{if(confirm('Hörncheneisen-Zeit auf 0 setzen?')){s.iron.elapsed=0;s.iron.running=false;s.iron.startAt=null;save();render()}};
-$('machineStart').onclick=()=>{if(!s.machine.running){s.machine.running=true;s.machine.startAt=Date.now();save();render()}};
-$('machineStop').onclick=()=>{stopAndArchiveEnergy('machine');save();render()};$('machineReset').onclick=()=>{if(confirm('Küchenmaschinen-Zeit auf 0 setzen?')){s.machine.elapsed=0;s.machine.running=false;s.machine.startAt=null;save();render()}};
-$('stoveStart').onclick=()=>{if(!s.stove.running){s.stove.running=true;s.stove.startAt=Date.now();save();render()}};
-$('stoveStop').onclick=()=>{stopAndArchiveEnergy('stove');save();render()};$('stoveReset').onclick=()=>{if(confirm('Herd-Zeit auf 0 setzen?')){s.stove.elapsed=0;s.stove.running=false;s.stove.startAt=null;save();render()}};
+$('ovenStart').onclick=async ()=>{if(!s.oven.running){s.oven.running=true;s.oven.startAt=Date.now();await save();render()}};
+$('ovenStop').onclick=async ()=>{stopAndArchiveEnergy('oven');await save();render()};$('ovenReset').onclick=async ()=>{if(confirm('Backofen-Zeit auf 0 setzen?')){s.oven.elapsed=0;s.oven.running=false;s.oven.startAt=null;await save();render()}};
+$('ironStart').onclick=async ()=>{if(!s.iron.running){s.iron.running=true;s.iron.startAt=Date.now();await save();render()}};
+$('ironStop').onclick=async ()=>{stopAndArchiveEnergy('iron');await save();render()};$('ironReset').onclick=async ()=>{if(confirm('Hörncheneisen-Zeit auf 0 setzen?')){s.iron.elapsed=0;s.iron.running=false;s.iron.startAt=null;await save();render()}};
+$('machineStart').onclick=async ()=>{if(!s.machine.running){s.machine.running=true;s.machine.startAt=Date.now();await save();render()}};
+$('machineStop').onclick=async ()=>{stopAndArchiveEnergy('machine');await save();render()};$('machineReset').onclick=async ()=>{if(confirm('Küchenmaschinen-Zeit auf 0 setzen?')){s.machine.elapsed=0;s.machine.running=false;s.machine.startAt=null;await save();render()}};
+$('stoveStart').onclick=async ()=>{if(!s.stove.running){s.stove.running=true;s.stove.startAt=Date.now();await save();render()}};
+$('stoveStop').onclick=async ()=>{stopAndArchiveEnergy('stove');await save();render()};$('stoveReset').onclick=async ()=>{if(confirm('Herd-Zeit auf 0 setzen?')){s.stove.elapsed=0;s.stove.running=false;s.stove.startAt=null;await save();render()}};
 
 
 
@@ -322,16 +322,16 @@ $('madeHornMinus').onclick=()=>changeProduction('horn',-1);
 $('madeHornPlus').onclick=()=>changeProduction('horn',1);
 $('madeMixedMinus').onclick=()=>changeProduction('mixed',-1);
 $('madeMixedPlus').onclick=()=>changeProduction('mixed',1);
-$('saveProduction').onclick=()=>{
+$('saveProduction').onclick=async ()=>{
  const q=productionEntryValues({cookieQty:productionDraft.cookie,hornQty:productionDraft.horn,mixedQty:productionDraft.mixed}),date=$('productionDate').value;
  if(!(q.cookie||q.horn||q.mixed))return alert('Bitte mindestens einen produzierten Eimer erfassen.');
  if(!date)return alert('Bitte ein Produktionsdatum auswählen.');
  s.production=s.production||{cookie:0,horn:0,mixed:0};s.productionEntries=s.productionEntries||[];
  s.production.cookie=Math.round(n(s.production.cookie))+q.cookie;s.production.horn=Math.round(n(s.production.horn))+q.horn;s.production.mixed=Math.round(n(s.production.mixed))+q.mixed;
  s.productionEntries.push({id:makeId('production'),date,cookieQty:q.cookie,hornQty:q.horn,mixedQty:q.mixed,createdAt:nowIso()});
- save();productionDraft={cookie:0,horn:0,mixed:0};formRenderGuard.finish();render();
+ await save();productionDraft={cookie:0,horn:0,mixed:0};formRenderGuard.finish();render();
 };
-$('productionHistory').onclick=e=>{
+$('productionHistory').onclick=async e=>{
  const saveId=e.target.dataset.productionsave,deleteId=e.target.dataset.productiondelete;if(!saveId&&!deleteId)return;
  const id=saveId||deleteId,entry=(s.productionEntries||[]).find(x=>x.id===id),editor=e.target.closest('.production-entry-edit');
  if(!entry||editor?.dataset.recordVersion!==(entry._updatedAt||''))return alert('Der Produktionseintrag wurde auf einem anderen Gerät geändert. Bitte den Entwurf prüfen und die Seite neu öffnen.');
@@ -342,21 +342,21 @@ $('productionHistory').onclick=e=>{
    const form=e.target.closest('.production-entry-edit'),field=name=>form?.querySelector('[data-production-field="'+name+'"]'),next=productionEntryValues({cookieQty:field('cookie')?.value,hornQty:field('horn')?.value,mixedQty:field('mixed')?.value});
    const totals={cookie:n(s.production.cookie)-old.cookie+next.cookie,horn:n(s.production.horn)-old.horn+next.horn,mixed:n(s.production.mixed)-old.mixed+next.mixed};
    if(wouldUndercut(totals))return alert('Die Änderung würde den Bestand unter die bereits verkaufte und reservierte Menge setzen.');
-   s.production={cookie:Math.round(totals.cookie),horn:Math.round(totals.horn),mixed:Math.round(totals.mixed)};entry.date=field('date')?.value||'';entry.cookieQty=next.cookie;entry.hornQty=next.horn;entry.mixedQty=next.mixed;save();formRenderGuard.finish();render();return;
+   s.production={cookie:Math.round(totals.cookie),horn:Math.round(totals.horn),mixed:Math.round(totals.mixed)};entry.date=field('date')?.value||'';entry.cookieQty=next.cookie;entry.hornQty=next.horn;entry.mixedQty=next.mixed;await save();formRenderGuard.finish();render();return;
  }
  const totals={cookie:n(s.production.cookie)-old.cookie,horn:n(s.production.horn)-old.horn,mixed:n(s.production.mixed)-old.mixed};
  if(wouldUndercut(totals))return alert('Dieser Eintrag kann nicht gelöscht werden, weil Eimer bereits verkauft oder reserviert sind.');
- if(confirm('Diesen Produktionseintrag wirklich löschen?')){s.production={cookie:Math.round(totals.cookie),horn:Math.round(totals.horn),mixed:Math.round(totals.mixed)};s.productionEntries=s.productionEntries.filter(x=>x.id!==id);save();render()}
+ if(confirm('Diesen Produktionseintrag wirklich löschen?')){s.production={cookie:Math.round(totals.cookie),horn:Math.round(totals.horn),mixed:Math.round(totals.mixed)};s.productionEntries=s.productionEntries.filter(x=>x.id!==id);await save();render()}
 };
 
-$('saleCookieMinus').onclick=()=>{saleDraft.cookie=Math.max(0,saleDraft.cookie-1);renderSaleDraft()};
-$('saleCookiePlus').onclick=()=>{const st=stockTotals();if(saleDraft.cookie>=st.cookie)return alert('Kein weiterer Keks-Eimer im Bestand.');saleDraft.cookie++;renderSaleDraft()};
-$('saleHornMinus').onclick=()=>{saleDraft.horn=Math.max(0,saleDraft.horn-1);renderSaleDraft()};
-$('saleHornPlus').onclick=()=>{const st=stockTotals();if(saleDraft.horn>=st.horn)return alert('Kein weiterer Hörnchen-Eimer im Bestand.');saleDraft.horn++;renderSaleDraft()};
-$('saleMixedMinus').onclick=()=>{saleDraft.mixed=Math.max(0,saleDraft.mixed-1);renderSaleDraft()};
-$('saleMixedPlus').onclick=()=>{const st=stockTotals();if(saleDraft.mixed>=st.mixed)return alert('Kein weiterer ½/½-Eimer im Bestand.');saleDraft.mixed++;renderSaleDraft()};
-$('saleDateSelect').onchange=()=>{$('saleCustomDate').value=''};
-$('saveSale').onclick=()=>{
+$('saleCookieMinus').onclick=async ()=>{saleDraft.cookie=Math.max(0,saleDraft.cookie-1);renderSaleDraft()};
+$('saleCookiePlus').onclick=async ()=>{const st=stockTotals();if(saleDraft.cookie>=st.cookie)return alert('Kein weiterer Keks-Eimer im Bestand.');saleDraft.cookie++;renderSaleDraft()};
+$('saleHornMinus').onclick=async ()=>{saleDraft.horn=Math.max(0,saleDraft.horn-1);renderSaleDraft()};
+$('saleHornPlus').onclick=async ()=>{const st=stockTotals();if(saleDraft.horn>=st.horn)return alert('Kein weiterer Hörnchen-Eimer im Bestand.');saleDraft.horn++;renderSaleDraft()};
+$('saleMixedMinus').onclick=async ()=>{saleDraft.mixed=Math.max(0,saleDraft.mixed-1);renderSaleDraft()};
+$('saleMixedPlus').onclick=async ()=>{const st=stockTotals();if(saleDraft.mixed>=st.mixed)return alert('Kein weiterer ½/½-Eimer im Bestand.');saleDraft.mixed++;renderSaleDraft()};
+$('saleDateSelect').onchange=async ()=>{$('saleCustomDate').value=''};
+$('saveSale').onclick=async ()=>{
  if(!(saleDraft.cookie||saleDraft.horn||saleDraft.mixed))return alert('Bitte mindestens einen verkauften Eimer erfassen.');
  const st=stockTotals();
  if(saleDraft.cookie>st.cookie||saleDraft.horn>st.horn||saleDraft.mixed>st.mixed)return alert('Der ausgewählte Verkauf ist höher als der aktuelle Bestand. Bitte Bestand prüfen.');
@@ -368,21 +368,21 @@ $('saveSale').onclick=()=>{
    hornQty:saleDraft.horn,hornPrice:n(s.salePrices.horn),
    mixedQty:saleDraft.mixed,mixedPrice:n(s.salePrices.mixed)
  });
- save();saleDraft={cookie:0,horn:0,mixed:0};$('saleCustomDate').value='';formRenderGuard.finish();render();
+ await save();saleDraft={cookie:0,horn:0,mixed:0};$('saleCustomDate').value='';formRenderGuard.finish();render();
 };
-$('salesHistory').onclick=e=>{
+$('salesHistory').onclick=async e=>{
  const id=e.target.dataset.saledel;if(!id)return;
  if(s.saleEntries.some(x=>x.id===id&&x.reservationId))return alert('Bitte die Abholung in der Reservierung korrigieren.');
- if(confirm('Diesen Verkaufseintrag löschen?')){s.saleEntries=s.saleEntries.filter(x=>x.id!==id);save();render()}
+ if(confirm('Diesen Verkaufseintrag löschen?')){s.saleEntries=s.saleEntries.filter(x=>x.id!==id);await save();render()}
 };
 
-$('quickOven').onclick=()=>{if(!s.oven.running){s.oven.running=true;s.oven.startAt=Date.now();save()}openPage(document.querySelector('[data-page="energy"]'));render()};
-$('quickIron').onclick=()=>{if(!s.iron.running){s.iron.running=true;s.iron.startAt=Date.now();save()}openPage(document.querySelector('[data-page="energy"]'));render()};
-$('quickMachine').onclick=()=>{if(!s.machine.running){s.machine.running=true;s.machine.startAt=Date.now();save()}openPage(document.querySelector('[data-page="energy"]'));render()};
-$('quickStove').onclick=()=>{if(!s.stove.running){s.stove.running=true;s.stove.startAt=Date.now();save()}openPage(document.querySelector('[data-page="energy"]'));render()};
+$('quickOven').onclick=async ()=>{if(!s.oven.running){s.oven.running=true;s.oven.startAt=Date.now();await save()}openPage(document.querySelector('[data-page="energy"]'));render()};
+$('quickIron').onclick=async ()=>{if(!s.iron.running){s.iron.running=true;s.iron.startAt=Date.now();await save()}openPage(document.querySelector('[data-page="energy"]'));render()};
+$('quickMachine').onclick=async ()=>{if(!s.machine.running){s.machine.running=true;s.machine.startAt=Date.now();await save()}openPage(document.querySelector('[data-page="energy"]'));render()};
+$('quickStove').onclick=async ()=>{if(!s.stove.running){s.stove.running=true;s.stove.startAt=Date.now();await save()}openPage(document.querySelector('[data-page="energy"]'));render()};
 $('homeToSales').onclick=()=>openPage(document.querySelector('[data-page="sales"]'));
-$('logDevice').onchange=()=>{$('logIronCountWrap').hidden=$('logDevice').value!=='iron'};
-$('addEnergyLog').onclick=()=>{
+$('logDevice').onchange=async ()=>{$('logIronCountWrap').hidden=$('logDevice').value!=='iron'};
+$('addEnergyLog').onclick=async ()=>{
  const device=$('logDevice').value,date=$('logDate').value,start=$('logStart').value,end=$('logEnd').value,ironCount=n($('logIronCount').value)||1;
  if(!date||!start||!end)return alert('Bitte Datum, Start- und Endzeit auswählen.');
  s.energyLogs=s.energyLogs||[];s.energyLogs.push({
@@ -390,14 +390,13 @@ $('addEnergyLog').onclick=()=>{
    watts:deviceWatts(device,s,ironCount),
    powerPrice:n(s.powerPrice),createdAt:new Date().toISOString()
  });
- $('logStart').value='';$('logEnd').value='';
- save();render();
+ await save();$('logStart').value='';$('logEnd').value='';render();
 };
-$('energyLogList').onclick=e=>{if(e.target.dataset.logdel!==undefined){s.energyLogs.splice(Number(e.target.dataset.logdel),1);save();render()}};
+$('energyLogList').onclick=async e=>{if(e.target.dataset.logdel!==undefined){s.energyLogs.splice(Number(e.target.dataset.logdel),1);await save();render()}};
 $('logDate').value=new Date().toISOString().slice(0,10);
 $('logDevice').onchange();
 
-$('exportBtn').onclick=()=>{const filename=`weihnachtsmarkt-backen-${s.year}.json`,json=JSON.stringify(s,null,2);if(window.AndroidBridge?.saveJson){window.AndroidBridge.saveJson(filename,json);return}const b=new Blob([json],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=filename;a.click();URL.revokeObjectURL(a.href)};
+$('exportBtn').onclick=async ()=>{const filename=`weihnachtsmarkt-backen-${s.year}.json`,json=JSON.stringify(s,null,2);if(window.AndroidBridge?.saveJson){window.AndroidBridge.saveJson(filename,json);return}const b=new Blob([json],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=filename;a.click();URL.revokeObjectURL(a.href)};
 function deviceSnapshotData(){
  const years=availableYears().flatMap(year=>{
    const record=readYearRecord(year);
@@ -441,11 +440,16 @@ $('refreshDeviceReports').onclick=async()=>{
  finally{button.disabled=false}
 };
 
-function exportDeviceSnapshot(){
+async function exportDeviceSnapshot(){
+ await awaitJournalIdle();
  const storage={};
  for(let i=0;i<localStorage.length;i++){
    const key=localStorage.key(i);
    if(key?.startsWith('wm_backen_'))storage[key]=localStorage.getItem(key);
+ }
+ if(globalThis.WMJournalBridge){
+   for(const key of Object.keys(storage))if(/^wm_backen_(?:v2$|year_\d+$|journal_v1_\d+$)/.test(key))delete storage[key];
+   for(const year of globalThis.WMJournalBridge.years())storage[PENDING_YEAR_PREFIX+year]=JSON.stringify(readYearRecord(year));
  }
  // Document the exact locally persisted state without merging it into this or another device.
  const bundle={format:'wm-device-diagnostics-v1',exportedAt:nowIso(),deviceId:deviceId(),version:document.title,
@@ -485,7 +489,7 @@ $('importFile').onchange=async e=>{
    const payload=validateYearImport(JSON.parse(await file.text()),year);
    if(Number(s.year)!==year)throw Error('Abrechnungsjahr wurde während des Imports gewechselt.');
    const incoming=normalizeState(payload,year,payload._sync?.migratedAt||nowIso());
-   s=mergeStates(s,incoming,year,nowIso());save();render();
+   s=mergeStates(s,incoming,year,nowIso());await save();render();
    alert('Sicherung wurde mit den vorhandenen Daten zusammengeführt.');
  }catch(error){alert(error.message||'Datei konnte nicht gelesen werden.')}
  finally{input.value='';}
@@ -513,5 +517,5 @@ if($('joinSyncLink'))$('joinSyncLink').onclick=async()=>{
    location.hash='workspace='+encodeURIComponent(id);location.reload();
  }catch(e){alert('Der Freigabelink ist ungültig. Bitte den vollständigen Link aus der bisherigen Web-App kopieren.')}
 };
-$('resetAll').onclick=()=>{if(confirm('Daten des Jahres '+s.year+' wirklich löschen? Andere Jahre bleiben erhalten.')){const y=s.year;s=freshYear(y);save();render()}};
+$('resetAll').onclick=()=>alert('Komplette Jahreslöschung im Entwicklungsstand gesperrt. Bitte zuerst eine vollständige Sicherung erstellen.');
 

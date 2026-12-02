@@ -64,20 +64,41 @@
 </main><footer>V10.6.0 – Entwicklungsstand · Gemeinsamer Datenbestand für alle vier Handys.</footer></div>
 <script src="reservations.js?v=work5"></script>
 <script src="startup-checkpoint.js?v=work6"></script>
+<script src="modernization/journal.js?v=1060-dev"></script>
 <script>
 (async()=>{
  const activate=await window.WMStartupCheckpoint.prepare();
  const parts=await Promise.all(['app1.txt','app2.txt','app3.txt','app4.txt','app5.txt','reservations-ui.txt'].map(f=>fetch(f+'?v=work6').then(r=>{if(!r.ok)throw new Error(f);return r.text()})));
- const run=Function(parts.join('\n'));
+ const run=Function(parts.join('\n')+'\ninitCloud();');
  activate();
- window.WMStartupCheckpoint.compactIdenticalLegacyCopies();
+ window.WMJournalBridge=await window.WMJournal.prepareBridge(indexedDB,localStorage);
+ const blockWhileWriting=event=>{
+   if(!document.documentElement.hasAttribute('data-journal-writing'))return;
+   if(event.cancelable)event.preventDefault();event.stopImmediatePropagation();
+ };
+ for(const name of ['pointerdown','click','keydown','beforeinput','input','change','submit'])document.addEventListener(name,blockWhileWriting,true);
+ window.addEventListener('unhandledrejection',event=>{
+   if(window.WMJournalBridge?.error()){
+     event.preventDefault();document.getElementById('syncLabel').textContent='Speicherfehler – Änderung nicht gespeichert. Bitte sichern.';
+   }
+ });
  run();
  document.querySelector('#updateSafetyStatus').hidden=true;
  document.body.removeAttribute('data-update-pending');
 })().catch(error=>{
- document.querySelector('#updateSafetyMessage').textContent='Das Update konnte nicht sicher gestartet werden. Die bisherige Version bleibt verfügbar. Bitte keine App-Daten löschen.';
- const fallback=document.querySelector('#previousRelease');
- fallback.href='/mobile-releases/10.5.6-transition.2/index.html'+location.hash;fallback.hidden=false;
+ document.querySelector('#updateSafetyMessage').textContent='Das Journal konnte nicht sicher geöffnet werden. Bitte keine App-Daten löschen oder ältere Version starten. Die vorhandenen Daten bleiben erhalten.';
+ document.querySelector('#previousRelease').hidden=true;
+ const current=document.createElement('button');current.type='button';current.textContent='Aktuelles IndexedDB-Journal exportieren';
+ current.onclick=async()=>{
+   try{
+     const db=await window.WMJournal.open(indexedDB);
+     let data;try{data={format:'wm-indexeddb-journal-v2',exportedAt:new Date().toISOString(),years:await db.list(),legacySource:await db.legacySnapshot()}}finally{db.close()}
+     const json=JSON.stringify(data),filename='weihnachtsmarkt-indexeddb-recovery.json';
+     if(window.AndroidBridge?.saveJson){window.AndroidBridge.saveJson(filename,json);return}
+     const url=URL.createObjectURL(new Blob([json],{type:'application/json'})),link=document.createElement('a');link.href=url;link.download=filename;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+   }catch(_error){alert('Journal konnte nicht exportiert werden. Bitte keine App-Daten löschen.')}
+ };
+ document.querySelector('#updateSafetyStatus').append(current);
  window.WMStartupCheckpoint?.exportCopy().then(()=>{
    const recovery=document.querySelector('#recoverCheckpoint');recovery.hidden=false;
    recovery.onclick=()=>window.WMStartupCheckpoint.downloadCopy().catch(()=>alert('Sicherung konnte nicht exportiert werden.'));

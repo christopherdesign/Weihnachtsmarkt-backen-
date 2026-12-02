@@ -95,5 +95,48 @@
    for(const [key,raw] of Object.entries(legacy))if(!out[key])out[key]=validate({state:JSON.parse(raw),pending:[],cloudImportPending:true},Number(key));
    return out;
  }
- return {open,legacyPlan};
+ function captureLegacy(storage){
+   const keys=[];
+   for(let i=0;i<storage.length;i++){
+     const k=storage.key(i);if(/^wm_backen_(?:v2$|year_\d+$|journal_v1_\d+$)/.test(k||''))keys.push(k);
+   }
+   return Object.fromEntries(keys.sort().map(k=>[k,storage.getItem(k)]));
+ }
+ // Never overwrite the legacy source or accept an unnoticed old-version write.
+ async function prepareBridge(indexedDB,storage,name='wm-journal-v2'){
+   const db=await open(indexedDB,name);
+   try{
+     const source=captureLegacy(storage);
+     await db.importLegacy(source);
+     if(JSON.stringify(await db.legacySnapshot())!==JSON.stringify(source))throw Error('WM_LEGACY_VERIFY');
+     const cache=new Map();
+     for(const row of await db.list()){
+       const year=yearOf(row.year);
+       if(cache.has(year)||!Number.isSafeInteger(row.revision)||row.revision<1)throw Error('WM_INVALID_LOCAL_REVISION');
+       validate(row.record,year);cache.set(year,row);
+     }
+     let busy=false,failure=null;
+     return {
+       years:()=>[...cache.keys()],
+       read:year=>clone(cache.get(yearOf(year))?.record||null),
+       active:()=>busy,error:()=>failure,
+       async write(record){
+         if(busy)throw Error('WM_LOCAL_WRITE_BUSY');
+         busy=true;
+         try{
+           if(failure)throw failure;
+           if(JSON.stringify(captureLegacy(storage))!==JSON.stringify(source))throw Error('WM_LEGACY_SOURCE_CHANGED');
+           const year=yearOf(record.state?.year),old=cache.get(year);
+           const saved=await db.commit(year,record,old?.revision||0);
+           cache.set(year,saved);
+           return clone(saved.record);
+         }catch(e){failure=e;throw e}
+         finally{busy=false}
+       },
+       exportRecords:async()=>({format:'wm-indexeddb-journal-v2',exportedAt:new Date().toISOString(),years:await db.list(),legacySource:await db.legacySnapshot()}),
+       close:()=>db.close()
+     };
+   }catch(e){db.close();throw e}
+ }
+ return {open,legacyPlan,prepareBridge,captureLegacy};
 });
