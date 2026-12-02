@@ -310,8 +310,9 @@ function updateDeviceDiagnostics(values,force=false){
 const WM_AUTH_SESSION_KEY='wm_device_auth_session_v1';
 // Transitional legacy access; remove only after all retained workspaces have a secure migration path.
 const WM_LEGACY_BRIDGE=true;
-let wmApprovedWorkspace='';
-function reservationsWritable(){return !IS_PRODUCTION_DEPLOYMENT||(!WM_LEGACY_BRIDGE&&!!wmApprovedWorkspace&&wmApprovedWorkspace===workspaceId());}
+let wmApprovedWorkspace='',wmFeatures={workspace:'',userId:'',private_reservations:false,delta_upload:false,checkedAt:0};
+function featureEnabled(name){return wmFeatures.workspace===workspaceId()&&wmApprovedWorkspace===workspaceId()&&wmFeatures[name]===true}
+function reservationsWritable(){return !IS_PRODUCTION_DEPLOYMENT||featureEnabled('private_reservations')}
 function createDeviceAuth({storage,request,base,key,now=()=>Date.now()}){
  let inflight=null,approved=null;
  const error=(message,status=403)=>Object.assign(new Error(message),{status,deviceAuth:true});
@@ -432,6 +433,21 @@ async function deviceStatusRequest(path,options,session){
  });
  if(!r.ok)throw Error('Gerätebericht HTTP '+r.status);
  const raw=await r.text();return raw?JSON.parse(raw):null;
+}
+async function refreshWorkspaceFeatures(force=false){
+ const workspace=workspaceId();
+ if(!IS_PRODUCTION_DEPLOYMENT||!workspace||!navigator.onLine)return;
+ if(!force&&wmFeatures.workspace===workspace&&Date.now()-wmFeatures.checkedAt<60000)return;
+ try{
+   const session=await deviceAuth().authorize(workspace);
+   const rows=await deviceStatusRequest('wm_workspace_features?select=private_reservations,delta_upload&workspace_id=eq.'+encodeURIComponent(workspace),{},session);
+   const flags=Array.isArray(rows)&&rows.length===1?rows[0]:{};
+   wmApprovedWorkspace=workspace;
+   wmFeatures={workspace,userId:session.userId,private_reservations:flags.private_reservations===true,delta_upload:flags.delta_upload===true,checkedAt:Date.now()};
+ }catch(_error){
+   // Older servers have no feature endpoint. Remain in the protected mode.
+   wmFeatures={workspace,userId:'',private_reservations:false,delta_upload:false,checkedAt:Date.now()};
+ }
 }
 async function publishDeviceReport(){
  const workspace=workspaceId();
@@ -606,7 +622,7 @@ async function syncYear(year,retryConflict=false){
        // Only the authenticated route can use the atomic delta API. A missing
        // capability never silently upgrades a legacy device's authorization.
        let delta=null;
-       if(row&&globalThis.WMDeltaEnabled&&globalThis.WMDelta&&wmApprovedWorkspace===workspaceId()){
+       if(row&&featureEnabled('delta_upload')&&globalThis.WMDelta){
          try{const x=WMDelta.plan(row.data,merged,acknowledged);if(x.deltaBytes<x.fullBytes)delta=x.payload}catch(_error){}
        }
        if(delta){
@@ -678,6 +694,9 @@ async function initCloud(force=false,resetRetries=false){
  let retry=false;
  try{
    if(pendingYears().length||!cloudReady)setSyncStatus('Übertragung läuft …',false);
+   const priorReservationAccess=reservationsWritable();
+   await refreshWorkspaceFeatures(resetRetries);
+   if(priorReservationAccess!==reservationsWritable())requestBackgroundRender();
    for(const year of new Set([Number(s.year),...syncWorkYears()]))await syncYear(year,requestedSyncRetries.delete(year));
    cloudReady=true;retryAttempts=0;
    const hasConflict=pendingYears().some(year=>readYearRecord(year).conflict);
