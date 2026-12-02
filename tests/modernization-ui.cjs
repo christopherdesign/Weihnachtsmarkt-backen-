@@ -69,3 +69,64 @@ test('AP2: real Chromium IndexedDB preserves large legacy journal across reload 
   await ctx.close();
  }finally{await browser.close()}
 });
+
+test('AP2 integrated app: migrated large receipt, shopping booking, reload, year change and stale legacy recovery',{timeout:60000},async()=>{
+ const browser=await chromium.launch();
+ try{
+  const ctx=await browser.newContext({isMobile:true,hasTouch:true,viewport:{width:390,height:780},serviceWorkers:'block'});
+  const year=new Date().getFullYear(),prev=year-1,key='wm_backen_year_'+year;
+  const raw=JSON.stringify({year,production:{cookie:2,horn:0,mixed:0},purchaseEntries:[{id:'p',receiptPhoto:'data:image/jpeg;base64,'+'A'.repeat(2430000),total:4}],shopping:[{id:'mehl',name:'Mehl',qty:1,unitPrice:3,cost:3,done:false}]});
+  await ctx.addInitScript(({year,prev,key,raw})=>{
+    if(!localStorage.getItem('wm_synthetic_seeded')){
+      localStorage.setItem(key,raw);
+      localStorage.setItem('wm_backen_active_year',String(year));
+      localStorage.setItem('wm_backen_journal_v1_'+prev,JSON.stringify({state:{year:prev,purchaseEntries:[{id:'older',total:7}]},pending:['old-offline'],details:{'old-offline':{at:'2025-11-01'}}}));
+      localStorage.setItem('wm_synthetic_seeded','1');
+    }
+    window.AndroidBridge={saveJson:(filename,json)=>{window.savedExport=JSON.parse(json)}};
+  },{year,prev,key,raw});
+  await ctx.route('**/*',route=>{
+    const u=new URL(route.request().url()),f=u.pathname==='/'?'index.html':u.pathname.slice(1);
+    if(u.origin!==origin||!files.has(f))return route.abort();
+    return route.fulfill({body:readFileSync(join(root,f)),contentType:f.endsWith('.html')?'text/html':f.endsWith('.js')?'application/javascript':f.endsWith('.css')?'text/css':'text/plain'});
+  });
+  const page=await ctx.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
+  const idle=()=>page.waitForFunction(()=>!document.documentElement.hasAttribute('data-journal-writing'));
+  await page.goto(origin+'/');await page.locator('#updateSafetyStatus').waitFor({state:'hidden'});
+  await page.locator('[data-page="shop"]').tap();
+  const first=page.locator('#fullShopList .shopitem').first();
+  await first.locator('[data-action="plus"]').tap();await idle();
+  assert.equal(await first.locator('.count').textContent(),'2');
+  await first.locator('[data-action="done"]').check();await idle();
+  await page.locator('#savePurchase').tap();await idle();
+  await page.locator('#purchaseSaveStatus').filter({hasText:'lokal gespeichert'}).waitFor();
+  const records=await page.evaluate(y=>WMJournalBridge.read(y),year);
+  assert.equal(records.state.purchaseEntries.length,2);
+  assert.equal(records.state.purchaseEntries[0].receiptPhoto.length,2430023);
+  assert.equal(records.state.purchaseEntries[1].total,6);
+  assert.ok(records.pending.length>=3);
+  assert.equal(await page.evaluate(k=>localStorage.getItem(k),key),raw);
+  await page.reload();await page.locator('#updateSafetyStatus').waitFor({state:'hidden'});
+  assert.deepEqual(await page.evaluate(y=>WMJournalBridge.read(y),year),records);
+  await page.locator('[data-page="settings"]').tap();
+  await page.locator('#activeYearSelect').selectOption(String(prev));await idle();
+  await page.waitForFunction(y=>document.getElementById('activeYearSelect').value===String(y),prev);
+  await page.locator('#exportDeviceBtn').tap();
+  await page.waitForFunction(()=>!!window.savedExport);
+  const exported=await page.evaluate(()=>window.savedExport);
+  assert.equal(JSON.parse(exported.storage['wm_backen_journal_v1_'+year]).state.purchaseEntries.length,2);
+  assert.deepEqual(JSON.parse(exported.storage['wm_backen_journal_v1_'+prev]).pending,['old-offline']);
+  assert.ok(!Object.hasOwn(exported.storage,key),'stale legacy archive excluded from current export');
+  assert.deepEqual(errors,[]);
+  // An old version writing to the original archive must not replace the new journal.
+  await page.evaluate(k=>localStorage.setItem(k,localStorage.getItem(k)+' '),key);
+  await page.reload();
+  await page.locator('#updateSafetyMessage').filter({hasText:'Journal konnte nicht sicher geöffnet'}).waitFor();
+  assert.equal(await page.locator('#previousRelease').isVisible(),false);
+  await page.getByText('Aktuelles IndexedDB-Journal exportieren',{exact:true}).click();
+  await page.waitForFunction(()=>window.savedExport?.format==='wm-indexeddb-journal-v2');
+  const recovered=await page.evaluate(y=>window.savedExport.years.find(r=>r.year===y).record,year);
+  assert.deepEqual(recovered,records);
+  await ctx.close();
+ }finally{await browser.close()}
+});

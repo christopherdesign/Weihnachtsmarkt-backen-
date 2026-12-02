@@ -125,7 +125,8 @@
          busy=true;
          try{
            if(failure)throw failure;
-           if(JSON.stringify(captureLegacy(storage))!==JSON.stringify(source))throw Error('WM_LEGACY_SOURCE_CHANGED');
+           const current=captureLegacy(storage);
+           if(Object.keys(current).length!==Object.keys(source).length||Object.keys(source).some(k=>source[k]!==current[k]))throw Error('WM_LEGACY_SOURCE_CHANGED');
            const year=yearOf(record.state?.year),old=cache.get(year);
            const saved=await db.commit(year,record,old?.revision||0);
            cache.set(year,saved);

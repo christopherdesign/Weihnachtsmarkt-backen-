@@ -449,12 +449,13 @@ async function exportDeviceSnapshot(){
  }
  if(globalThis.WMJournalBridge){
    for(const key of Object.keys(storage))if(/^wm_backen_(?:v2$|year_\d+$|journal_v1_\d+$)/.test(key))delete storage[key];
-   for(const year of globalThis.WMJournalBridge.years())storage[PENDING_YEAR_PREFIX+year]=JSON.stringify(readYearRecord(year));
+   const persisted=await globalThis.WMJournalBridge.exportRecords();
+   for(const row of persisted.years)storage[PENDING_YEAR_PREFIX+row.year]=JSON.stringify(row.record);
  }
  // Document the exact locally persisted state without merging it into this or another device.
  const bundle={format:'wm-device-diagnostics-v1',exportedAt:nowIso(),deviceId:deviceId(),version:document.title,
    online:navigator.onLine,syncStatus:$('syncLabel')?.textContent||'',activeYear:s.year,
-   latestState:deep(s),diagnostics:(()=>{try{return deviceSnapshotData()}catch(_){return {metadata:deep(deviceDiagnostics),unreadableJournal:true}}})(),storage};
+   latestState:globalThis.WMJournalBridge?JSON.parse(storage[PENDING_YEAR_PREFIX+s.year]||'null')?.state||deep(s):deep(s),diagnostics:(()=>{try{return deviceSnapshotData()}catch(_){return {metadata:deep(deviceDiagnostics),unreadableJournal:true}}})(),storage};
  const filename='weihnachtsmarkt-geraetesicherung-'+localToday()+'.json',json=JSON.stringify(bundle);
  if(window.AndroidBridge?.saveJson){window.AndroidBridge.saveJson(filename,json);return}
  const url=URL.createObjectURL(new Blob([json],{type:'application/json'})),link=document.createElement('a');

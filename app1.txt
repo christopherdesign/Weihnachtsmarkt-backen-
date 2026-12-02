@@ -646,8 +646,12 @@ async function syncYear(year,retryConflict=false){
  }
  throw new Error('Cloud-Konflikt konnte nicht aufgelöst werden');
 }
+function syncWorkYears(){
+ const years=globalThis.WMJournalBridge?.years()||pendingYears();
+ return years.filter(year=>{const r=readYearRecord(year);return r?.pending.length||r?.cloudImportPending&&!isPristineLocalState(r.state)});
+}
 function hasRetryableWork(){
- if(pendingYears().some(year=>!readYearRecord(year)?.conflict))return true;
+ if(syncWorkYears().some(year=>!readYearRecord(year)?.conflict))return true;
  // Older V10.5.5 storage has no pending journal. Permit bounded retries of
  // its first protected import, not recurring retries for clean archives.
  const record=readYearRecord(s.year);
@@ -666,14 +670,14 @@ async function initCloud(force=false,resetRetries=false){
  let retry=false;
  try{
    if(pendingYears().length||!cloudReady)setSyncStatus('Übertragung läuft …',false);
-   for(const year of new Set([Number(s.year),...pendingYears()]))await syncYear(year,requestedSyncRetries.delete(year));
+   for(const year of new Set([Number(s.year),...syncWorkYears()]))await syncYear(year,requestedSyncRetries.delete(year));
    cloudReady=true;retryAttempts=0;
    const hasConflict=pendingYears().some(year=>readYearRecord(year).conflict);
    setSyncStatus(hasConflict?'Konflikt – Klärung erforderlich':pendingYears().length?'Lokal gespeichert':'Synchronisiert',!pendingYears().length);
  }catch(e){
    cloudReady=false;
    // Quota/access errors require a new user/network event, not an endless loop.
-   const storageFull=e.name==='QuotaExceededError';
+   const storageFull=e.name==='QuotaExceededError'||!!globalThis.WMJournalBridge?.error();
    retry=!storageFull&&navigator.onLine&&(!e.status||e.status===408||e.status>=500)&&retryAttempts<RETRY_DELAYS.length&&hasRetryableWork();
    setSyncStatus(storageFull?'Lokaler Speicher voll – Sicherung prüfen':!navigator.onLine?'Offline – lokal gespeichert':e.deviceAuth?e.message:retry?'Sync-Fehler – erneuter Versuch geplant':'Sync pausiert – bei Bedarf erneut abgleichen',false);
  }finally{
