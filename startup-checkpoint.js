@@ -1,7 +1,7 @@
 /* Guard before any app normalization, journal write or synchronization. */
 (() => {
  'use strict';
- const VERSION='10.5.6-storage1', DB='wm-update-checkpoints-v1', STORE='snapshots';
+ const VERSION='10.5.6-devices1', DB='wm-update-checkpoints-v1', STORE='snapshots';
  const MARKER='wm_update_activated_'+VERSION;
  function localEntries(){
    const keys=[];
