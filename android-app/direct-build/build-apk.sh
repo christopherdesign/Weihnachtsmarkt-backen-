@@ -7,7 +7,9 @@ BUILD_DIR="$DIRECT_DIR/build"
 ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-/workspace/scratch/android-sdk}"
 BUILD_TOOLS="$ANDROID_SDK_ROOT/build-tools/36.0.0"
 ANDROID_JAR="$ANDROID_SDK_ROOT/platforms/android-36/android.jar"
-KEYSTORE="${ANDROID_DEBUG_KEYSTORE:-/workspace/scratch/android-debug.keystore}"
+KEYSTORE="${ANDROID_DEBUG_KEYSTORE:?Use the original APK signing keystore}"
+EXPECTED_SIGNER="${WM_EXPECTED_SIGNER_SHA256:?Set verified original certificate SHA-256}"
+[[ -f "$KEYSTORE" ]] || { echo "Original keystore missing; refusing new signing identity"; exit 1; }
 
 rm -rf "$BUILD_DIR"
 mkdir -p "$BUILD_DIR/compiled" "$BUILD_DIR/generated" "$BUILD_DIR/classes" "$BUILD_DIR/dex" "$BUILD_DIR/assets/www"
@@ -15,7 +17,7 @@ cp "$PROJECT_DIR/index.html" "$PROJECT_DIR/style.css" "$PROJECT_DIR"/app*.txt "$
 
 "$BUILD_TOOLS/aapt2" compile --dir "$DIRECT_DIR/res" -o "$BUILD_DIR/compiled/resources.zip"
 "$BUILD_TOOLS/aapt2" link -I "$ANDROID_JAR" --manifest "$DIRECT_DIR/AndroidManifest.xml" \
-  --min-sdk-version 24 --target-sdk-version 36 --version-code 10501 --version-name 10.5.1 \
+  --min-sdk-version 24 --target-sdk-version 36 --version-code 10600 --version-name 10.6.0 \
   --java "$BUILD_DIR/generated" -A "$BUILD_DIR/assets" -o "$BUILD_DIR/app-unsigned.apk" \
   "$BUILD_DIR/compiled/resources.zip"
 
@@ -26,11 +28,9 @@ java -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -bootclasspath
 zip -q -j "$BUILD_DIR/app-unsigned.apk" "$BUILD_DIR/dex/classes.dex"
 "$BUILD_TOOLS/zipalign" -f -p 4 "$BUILD_DIR/app-unsigned.apk" "$BUILD_DIR/app-aligned.apk"
 
-if [[ ! -f "$KEYSTORE" ]]; then
-  keytool -genkeypair -keystore "$KEYSTORE" -storepass android -alias androiddebugkey -keypass android \
-    -dname "CN=Android Debug,O=Android,C=DE" -keyalg RSA -keysize 2048 -validity 10000 -noprompt
-fi
 "$BUILD_TOOLS/apksigner" sign --ks "$KEYSTORE" --ks-pass pass:android --key-pass pass:android \
-  --ks-key-alias androiddebugkey --out "$BUILD_DIR/Weihnachtsmarkt-Backen-V10.5.1.apk" "$BUILD_DIR/app-aligned.apk"
-cp "$BUILD_DIR/Weihnachtsmarkt-Backen-V10.5.1.apk" "$PROJECT_DIR/Weihnachtsmarkt-Backen-V10.5.1.apk"
-echo "$PROJECT_DIR/Weihnachtsmarkt-Backen-V10.5.1.apk"
+  --ks-key-alias androiddebugkey --out "$BUILD_DIR/Weihnachtsmarkt-Backen-V10.6.0.apk" "$BUILD_DIR/app-aligned.apk"
+ACTUAL_SIGNER=$("$BUILD_TOOLS/apksigner" verify --print-certs "$BUILD_DIR/Weihnachtsmarkt-Backen-V10.6.0.apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+[[ "$(printf '%s' "$ACTUAL_SIGNER" | tr '[:upper:]' '[:lower:]')" == "$(printf '%s' "$EXPECTED_SIGNER" | tr -d ':' | tr '[:upper:]' '[:lower:]')" ]] || { echo "Original signer mismatch; refusing publication"; exit 1; }
+cp "$BUILD_DIR/Weihnachtsmarkt-Backen-V10.6.0.apk" "$PROJECT_DIR/Weihnachtsmarkt-Backen-V10.6.0.apk"
+echo "$PROJECT_DIR/Weihnachtsmarkt-Backen-V10.6.0.apk"
