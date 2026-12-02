@@ -440,6 +440,15 @@ $('refreshDeviceReports').onclick=async()=>{
  finally{button.disabled=false}
 };
 
+$('reportDeviceBtn').onclick=async()=>{
+ const button=$('reportDeviceBtn'),box=$('deviceReportResult');button.disabled=true;
+ try{
+   if(!navigator.onLine||!IS_PRODUCTION_DEPLOYMENT||!workspaceId())throw Error('offline');
+   await deviceAuth().authorize(workspaceId());wmApprovedWorkspace=workspaceId();
+   const changed=await publishDeviceReport();box.textContent=changed?'Gerätestatus gemeldet.':'Gerätestatus unverändert.';
+ }catch(_error){box.textContent='Gerätestatus nicht bestätigt – Freigabe prüfen.'}
+ finally{button.disabled=false}
+};
 async function exportDeviceSnapshot(){
  await awaitJournalIdle();
  const storage={};

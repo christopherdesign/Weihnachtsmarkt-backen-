@@ -452,9 +452,14 @@ async function refreshWorkspaceFeatures(force=false){
 async function publishDeviceReport(){
  const workspace=workspaceId();
  if(!globalThis.WMDeviceReportsEnabled||!IS_PRODUCTION_DEPLOYMENT||!navigator.onLine||!workspace||wmApprovedWorkspace!==workspace)return false;
- const years=availableYears().map(readYearRecord).filter(Boolean);
+ await awaitJournalIdle();
+ const years=availableYears().map(year=>({year,record:readYearRecord(year)}));
+ const pending=years.reduce((sum,y)=>sum+(y.record?.pending.length||0)+((!y.record&&archivedYear(y.year))||y.record?.cloudImportPending?1:0),0);
+ const conflicts=years.filter(y=>y.record?.conflict).length;
+ const active=readYearRecord(s.year);
+ const confirmed=cloudReady&&active?.cloudWorkspaceId===workspace&&active?.cloudRevision&&!pending&&!conflicts?deviceDiagnostics.lastConfirmedAt||null:null;
  const fields={display_name:deviceDiagnostics.name,family_key:deviceDiagnostics.family,app_version:'10.6.0-dev',
-   confirmed_sync_at:deviceDiagnostics.lastConfirmedAt||null,pending_count:years.reduce((sum,r)=>sum+r.pending.length,0),conflict_count:years.filter(r=>r.conflict).length};
+   confirmed_sync_at:confirmed,pending_count:pending,conflict_count:conflicts};
  wmReporter=wmReporter||createDeviceReporter({authorize:w=>deviceAuth().authorize(w),request:deviceStatusRequest});
  return wmReporter.report(workspace,deviceId(),fields);
 }
