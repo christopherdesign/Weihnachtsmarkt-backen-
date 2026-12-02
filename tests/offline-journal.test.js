@@ -415,3 +415,20 @@ test('staged release: unregistered device retains legacy sync without an automat
  assert.equal(calls[0].auth,p("'Bearer '+SUPABASE_KEY"));
  assert.equal(mem.has('wm_device_auth_session_v1'),false);
 });
+
+test('audit: JSON object key order is irrelevant, but array order and changed receipts are not',()=>{
+ const p=phone(stored());
+ assert.equal(p("same({z:1,nested:{a:2,b:3},omitted:undefined},{nested:{b:3,a:2},z:1})"),true);
+ assert.equal(p("same([1,2],[2,1])"),false);
+ assert.equal(p("same({receiptPhoto:'a'},{receiptPhoto:'b'})"),false);
+ assert.equal(p("same({a:null},{})"),false);
+});
+test('audit: a year import cannot silently move bookings to the active year or import a multi-year export',()=>{
+ const p=phone(stored());
+ assert.equal(p("validateYearImport({year:2026,purchaseEntries:[{id:'p'}]},2026).purchaseEntries[0].id"),'p');
+ assert.throws(()=>p("validateYearImport({year:2025,purchaseEntries:[]},2026)"),/2025/);
+ assert.throws(()=>p("validateYearImport({purchaseEntries:[]},2026)"),/Abrechnungsjahr/);
+ assert.throws(()=>p("validateYearImport({year:2026,purchaseEntries:[null]},2026)"),/Buchungslisten/);
+ assert.throws(()=>p("validateYearImport({format:'wm-device-diagnostics-v1',year:2026,purchaseEntries:[]},2026)"),/mehrere Jahre/);
+ assert.equal(p("s.year"),2026);
+});

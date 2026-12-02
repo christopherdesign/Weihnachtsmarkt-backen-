@@ -459,7 +459,19 @@ addEventListener('online',renderEnrollment);addEventListener('offline',renderEnr
 $('exportDeviceBtn').onclick=exportDeviceSnapshot;
  $('syncNowBtn').onclick=()=>initCloud(true,true);
  $('exportCheckpointBtn').onclick=()=>window.WMStartupCheckpoint.downloadCopy().catch(()=>alert('Die Sicherung konnte nicht gelesen werden. Bitte keine App-Daten löschen.'));
-$('importBtn').onclick=()=>$('importFile').click();$('importFile').onchange=async e=>{try{const parsed=JSON.parse(await e.target.files[0].text());if(['wm-update-checkpoint-v1','wm-device-diagnostics-v1','wm-supabase-app-state-v1','wm-supabase-separate-workspaces-v1'].includes(parsed?.format)){alert('Dieser Geräteexport enthält mehrere Jahre und das Offline-Journal. Nicht als einzelnes Abrechnungsjahr importieren.');return}const payload=parsed?.backupFormat&&parsed?.data?parsed.data:parsed;const incoming=normalizeState(payload,s.year,nowIso());s=mergeStates(s,incoming,s.year,nowIso());save();render();alert('Sicherung wurde mit den vorhandenen Daten zusammengeführt.')}catch{alert('Datei konnte nicht gelesen werden.')}};
+$('importBtn').onclick=()=>$('importFile').click();
+$('importFile').onchange=async e=>{
+ const input=e.target,year=Number(s.year),file=input.files?.[0];
+ if(!file)return;
+ try{
+   const payload=validateYearImport(JSON.parse(await file.text()),year);
+   if(Number(s.year)!==year)throw Error('Abrechnungsjahr wurde während des Imports gewechselt.');
+   const incoming=normalizeState(payload,year,payload._sync?.migratedAt||nowIso());
+   s=mergeStates(s,incoming,year,nowIso());save();render();
+   alert('Sicherung wurde mit den vorhandenen Daten zusammengeführt.');
+ }catch(error){alert(error.message||'Datei konnte nicht gelesen werden.')}
+ finally{input.value='';}
+};
 $('copySyncLink').onclick=async()=>{
  const link=workspaceShareUrl(),hint=$('syncShareHint');
  if(!link){hint.textContent='Kein bestätigter Arbeitsbereich. Bitte Gerätebestand prüfen.';return}
