@@ -130,3 +130,30 @@ test('AP2 integrated app: migrated large receipt, shopping booking, reload, year
   await ctx.close();
  }finally{await browser.close()}
 });
+
+test('AP2 recovery: real Chromium transaction restores complete exported years into separate empty database',{timeout:45000},async()=>{
+ const browser=await chromium.launch();
+ try{
+   const ctx=await browser.newContext({serviceWorkers:'block'});
+   await ctx.route('**/*',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><title>Isolated recovery</title>'}));
+   const page=await ctx.newPage();await page.goto(origin+'/');
+   await page.addScriptTag({content:readFileSync(join(root,'modernization/journal.js'),'utf8')});
+   const result=await page.evaluate(async()=>{
+     const source=await WMJournal.open(indexedDB,'recovery-source'),target=await WMJournal.open(indexedDB,'recovery-target');
+     const archive={'wm_backen_year_2025':JSON.stringify({year:2025,purchaseEntries:[{id:'old',receiptPhoto:'A'.repeat(2430000)}]})};
+     await source.importLegacy(archive);
+     await source.commit(2026,{state:{year:2026,purchaseEntries:[{id:'new',total:7}]},pending:['new'],details:{new:{at:'2026-12-02'}}},0);
+     const bundle={format:'wm-indexeddb-journal-v2',exportedAt:new Date().toISOString(),years:await source.list(),legacySource:await source.legacySnapshot()};
+     const restored=await target.restoreEmpty(bundle);
+     let overwriteBlocked=false;try{await target.restoreEmpty(bundle)}catch(e){overwriteBlocked=e.message==='WM_RECOVERY_TARGET_NOT_EMPTY'}
+     target.close();const reopened=await WMJournal.open(indexedDB,'recovery-target');
+     const years=await reopened.list(),match=JSON.stringify(years)===JSON.stringify(bundle.years),legacyMatch=JSON.stringify(await reopened.legacySnapshot())===JSON.stringify(archive);
+     const sourceUnchanged=JSON.stringify(await source.list())===JSON.stringify(bundle.years);
+     const photo=years[0].record.state.purchaseEntries[0].receiptPhoto.length;
+     reopened.close();source.close();
+     return {restored,overwriteBlocked,match,legacyMatch,sourceUnchanged,photo};
+   });
+   assert.deepEqual(result,{restored:{restored:2,pending:1},overwriteBlocked:true,match:true,legacyMatch:true,sourceUnchanged:true,photo:2430000});
+   await ctx.close();
+ }finally{await browser.close()}
+});
