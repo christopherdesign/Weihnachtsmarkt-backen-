@@ -12,6 +12,9 @@ begin
  if auth.uid() is null or not exists(select 1 from public.wm_workspace_members m where m.workspace_id=p_workspace and m.user_id=auth.uid()) then
    raise exception using errcode='42501',message='WM_DELTA_MEMBER_REQUIRED';
  end if;
+ if not exists(select 1 from public.wm_workspace_features f where f.workspace_id=p_workspace and f.delta_upload) then
+   raise exception using errcode='42501',message='WM_DELTA_DISABLED';
+ end if;
  if p_year not between 2020 and 2100 or p_base is null or jsonb_typeof(p_delta) is distinct from 'object'
     or p_delta->>'schema' is distinct from '1' or p_delta->>'year' is distinct from p_year::text
     or (p_delta->>'baseRevision')::timestamptz is distinct from p_base

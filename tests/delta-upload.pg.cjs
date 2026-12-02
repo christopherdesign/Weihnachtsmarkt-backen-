@@ -21,7 +21,7 @@ test('AP4 server delta: exact round-trip, unchanged large photo, CAS, stock guar
   await db.query('insert into public.wm_workspace_members values($1,$2)',[workspace,member]);
   await db.exec(read('issue-5-stock-guard.sql').replace('__WM_WORKSPACE_UUID__',workspace));
   await db.exec(read('v10.5.6-staged-compat.sql').replace('__WM_WORKSPACE_UUID__',workspace));
-  await db.exec(read('v10.6.0-delta-upload.sql'));
+  await db.exec(read('v10.6.0-workspace-features.sql'));await db.exec(read('v10.6.0-delta-upload.sql'));
   const before={year:2026,production:{cookie:2,horn:0,mixed:0},purchaseEntries:[{id:'p',total:3,receiptPhoto:'A'.repeat(2430000)},{id:'q',total:4}],saleEntries:[],reservations:[],legacyFlag:1};
   const after={...before,purchaseEntries:[{id:'new',total:1},{id:'p',total:12.34,receiptPhoto:before.purchaseEntries[0].receiptPhoto}],shopping:[{id:'shop',qty:1}],newField:{flag:true}};delete after.legacyFlag;
   const stamp='2026-12-01T00:00:00.000000+00:00';
@@ -31,6 +31,8 @@ test('AP4 server delta: exact round-trip, unchanged large photo, CAS, stock guar
   const delta=plan(before,after,stamp);assert.ok(delta.deltaBytes<1000);
   await asUser(stranger);await assert.rejects(call(workspace,stamp,delta.payload),/WM_DELTA_MEMBER_REQUIRED/);
   await asUser(member);await assert.rejects(call(other,stamp,delta.payload),/WM_DELTA_MEMBER_REQUIRED/);
+  await assert.rejects(call(workspace,stamp,delta.payload),/WM_DELTA_DISABLED/);
+  await db.exec('reset role');await db.query('insert into public.wm_workspace_features values($1,false,true)',[workspace]);await asUser(member);
   const updated=await call(workspace,stamp,delta.payload);assert.equal(updated.rows.length,1);
   let current=(await db.query('select data,updated_at::text as stamp from public.app_state')).rows[0];
   assert.deepEqual(current.data,after);

@@ -4,7 +4,7 @@ const {PGlite}=require('@electric-sql/pglite');
 const {readFileSync}=require('node:fs');const {join}=require('node:path');
 const read=f=>readFileSync(join(__dirname,'../db-proposals',f),'utf8');
 const workspace='00000000-0000-4000-8000-000000000001',other='00000000-0000-4000-8000-000000000002',users=Array.from({length:5},(_,i)=>'10000000-0000-4000-8000-00000000000'+(i+1));
-test('AP3 scoped cutover requires four verified reports; private reservations and other legacy workspace are isolated',async()=>{
+test('AP3 scoped cutover requires explicit verified user set; private reservations and other legacy workspace are isolated',async()=>{
  const db=new PGlite();
  try{
   await db.exec(`create role anon;create role authenticated;create role service_role;create schema auth;
@@ -23,22 +23,31 @@ test('AP3 scoped cutover requires four verified reports; private reservations an
   await db.exec(read('v10.6.0-workspace-features.sql'));
   const state={year:2026,production:{cookie:2,horn:0,mixed:0},saleEntries:[],reservations:[]};
   for(const w of [workspace,other])await db.query('insert into public.app_state(workspace_id,year,data) values($1,2026,$2)',[w,state]);
-  const migration=read('v10.6.0-target-cutover.sql').replaceAll('__WM_WORKSPACE_UUID__',workspace).replace(/__USER([1-4])__/g,(_,n)=>users[Number(n)-1]);
-  await assert.rejects(db.exec(migration),/WM_FOUR_MEMBERS_REQUIRED/);await db.exec('rollback');
+  const migration=read('v10.6.0-target-cutover.sql').replaceAll('__WM_WORKSPACE_UUID__',workspace).replace('__EXPECTED_USERS__',users.slice(0,4).map(u=>"'"+u+"'").join(','));
+  await assert.rejects(db.exec(migration),/WM_EXPECTED_MEMBERS_REQUIRED/);await db.exec('rollback');
   for(const uid of users.slice(0,4))await db.query('insert into public.wm_workspace_members values($1,$2)',[workspace,uid]);
-  await assert.rejects(db.exec(migration),/WM_FOUR_DEVICE_REPORTS_REQUIRED/);await db.exec('rollback');
+  await assert.rejects(db.exec(migration),/WM_EXPECTED_REPORTS_REQUIRED/);await db.exec('rollback');
   for(let i=0;i<4;i++)await db.query("insert into public.wm_device_status(workspace_id,device_id,user_id,app_version,confirmed_sync_at,pending_count,conflict_count) values($1,$2,$3,'10.6.0',now(),0,0)",[workspace,'device-'+i,users[i]]);
   await db.query('insert into public.wm_workspace_members values($1,$2)',[workspace,users[4]]);
   await assert.rejects(db.exec(migration),/WM_UNEXPECTED_MEMBER/);await db.exec('rollback');
   await db.query('delete from public.wm_workspace_members where workspace_id=$1 and user_id=$2',[workspace,users[4]]);
   await db.query("insert into public.wm_device_status(workspace_id,device_id,user_id,app_version,confirmed_sync_at,pending_count,conflict_count) values($1,'duplicate-device',$2,'10.6.0',now(),0,0)",[workspace,users[0]]);
-  await assert.rejects(db.exec(migration),/WM_FOUR_DEVICE_REPORTS_REQUIRED/);await db.exec('rollback');
+  await assert.rejects(db.exec(migration),/WM_EXPECTED_REPORTS_REQUIRED/);await db.exec('rollback');
   await db.query("delete from public.wm_device_status where device_id='duplicate-device'");
   await db.query("update public.wm_device_status set app_version='10.5.6-transition.4' where device_id='device-0'");
-  await assert.rejects(db.exec(migration),/WM_FOUR_DEVICE_REPORTS_REQUIRED/);await db.exec('rollback');
+  await assert.rejects(db.exec(migration),/WM_EXPECTED_REPORTS_REQUIRED/);await db.exec('rollback');
   await db.query("update public.wm_device_status set app_version='10.6.0' where device_id='device-0'");
   await assert.rejects(db.exec(migration),/WM_DELTA_DOWNLOAD_REQUIRED/);await db.exec('rollback');
   await db.exec(read('v10.6.0-delta-download.sql'));
+  // An operator may elect a smaller verified set. No fixed four-device gate.
+  // Validate a one-user private cutover in a transaction, then roll back.
+  const one=read('v10.6.0-target-cutover.sql').replaceAll('__WM_WORKSPACE_UUID__',workspace).replace('__EXPECTED_USERS__',"'"+users[0]+"'").replace(/\ncommit;\s*$/,'');
+  await db.exec('begin');
+  await db.query('delete from public.wm_device_status where workspace_id=$1 and user_id<>$2',[workspace,users[0]]);
+  await db.query('delete from public.wm_workspace_members where workspace_id=$1 and user_id<>$2',[workspace,users[0]]);
+  await db.exec(one.replace(/^.*?\bbegin;\n/s,''));
+  await db.exec('rollback');
+  await db.query('insert into public.wm_workspace_features values($1,false,true)',[workspace]);
   await db.exec(migration);
   const target=async w=>db.query("select set_config('wm.test_workspace',$1,false)",[w]);
   await db.exec('set role anon');await target(workspace);

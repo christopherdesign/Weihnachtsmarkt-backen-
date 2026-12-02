@@ -29,7 +29,7 @@ test('AP4 delta download: server-generated exact history, no repeated photo, sta
   const readDelta=async(stamp,w=workspace)=>(await db.query('select public.wm_get_year_delta_v1($1,2026,$2) as result',[w,stamp])).rows[0].result;
   const upload=async(before,after,stamp)=>(await db.query("select updated_at::text as stamp from public.wm_apply_year_delta_v1($1,2026,$2,$3)",[workspace,stamp,plan(before,after,stamp.replace(' ','T').replace(/\+00$/,'+00:00')).payload])).rows[0].stamp.replace(' ','T').replace(/\+00$/,'+00:00');
   await asUser(member);assert.equal((await readDelta(r1)).mode,'full_required');
-  await db.exec('reset role');await db.query('insert into public.wm_workspace_features values($1,true,true)',[workspace]);
+  await db.exec('reset role');await db.query('insert into public.wm_workspace_features values($1,false,true)',[workspace]);
   await asUser(member);
   const a={...base,purchaseEntries:[{id:'new',total:1},{...base.purchaseEntries[0],total:12.34}],shopping:[{id:'shop',qty:1}]};delete a.legacyFlag;
   const r2=await upload(base,a,r1);
@@ -55,5 +55,27 @@ test('AP4 delta download: server-generated exact history, no repeated photo, sta
   assert.equal((await readDelta(r3)).mode,'full_required');
   assert.equal((await db.query('select count(*)::int as n from wm_delta_private.year_changes')).rows[0].n,0);
   assert.equal((await readDelta(r4)).mode,'delta');
+  // New client writes with private reservations disabled; old anonymous client
+  // then writes with a stale/equal revision. Old access and reservation lock stay.
+  const newer={...large,note:'member update'};
+  const r5=await upload(large,newer,r4);
+  assert.equal((await readDelta(r4)).mode,'delta');
+  await db.exec('reset role;set role anon');
+  await db.query("select set_config('request.jwt.claim.sub','',false)");
+  const legacy={...newer,note:'legacy update'};
+  const r6=(await db.query("update public.app_state set data=$1,updated_at=$2 where workspace_id=$3 and year=2026 returning updated_at::text as stamp",[legacy,r5,workspace])).rows[0].stamp.replace(' ','T').replace(/\+00$/,'+00:00');
+  assert.ok(Date.parse(r6)>=Date.parse(r5));assert.notEqual(r6,r5);
+  await assert.rejects(db.query("update public.app_state set data=$1 where workspace_id=$2 and year=2026",[{...legacy,reservations:[{id:'forbidden',name:'Test',open:{cookie:1,horn:0,mixed:0}}]},workspace]),/WM_LEGACY_RESERVATIONS_LOCKED/);
+  await asUser(member);
+  assert.equal((await readDelta(r4)).mode,'full_required');
+  assert.equal((await readDelta(r5)).mode,'full_required');
+  assert.deepEqual((await db.query("select data from public.app_state where workspace_id=$1",[workspace])).rows[0].data,legacy);
+  const resumed={...legacy,note:'next member update'};
+  const r7=await upload(legacy,resumed,r6);
+  assert.deepEqual(applyChain(legacy,r6,await readDelta(r6)).data,resumed);
+  // Disabling the feature must immediately stop both RPCs.
+  await db.exec('reset role');await db.query("update public.wm_workspace_features set delta_upload=false where workspace_id=$1",[workspace]);
+  await asUser(member);assert.equal((await readDelta(r7)).mode,'full_required');
+  await assert.rejects(upload(resumed,{...resumed,note:'disabled'},r7),/WM_DELTA_DISABLED/);
  }finally{await db.close()}
 });

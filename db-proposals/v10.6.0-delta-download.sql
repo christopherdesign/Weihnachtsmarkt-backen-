@@ -15,7 +15,7 @@ revoke all on wm_delta_private.year_changes from public,anon,authenticated;
 grant select on wm_delta_private.year_changes to authenticated;
 create policy wm_delta_read_members on wm_delta_private.year_changes for select to authenticated using(
  recorded_at>=now()-interval '7 days'
- and exists(select 1 from public.wm_workspace_features f where f.workspace_id=year_changes.workspace_id and f.delta_upload and f.private_reservations)
+ and exists(select 1 from public.wm_workspace_features f where f.workspace_id=year_changes.workspace_id and f.delta_upload)
  and exists(select 1 from public.wm_workspace_members m where m.workspace_id=year_changes.workspace_id and m.user_id=(select auth.uid()))
 );
 -- Calculate a patch from actual committed row contents, not from untrusted
@@ -66,9 +66,18 @@ create function wm_delta_private.capture_change() returns trigger
 language plpgsql security definer set search_path=pg_catalog as $$
 declare delta jsonb;
 begin
- if new.workspace_id is distinct from old.workspace_id or new.year is distinct from old.year
-    or auth.uid() is null or not exists(select 1 from public.wm_workspace_members m where m.workspace_id=new.workspace_id and m.user_id=auth.uid())
-    or not exists(select 1 from public.wm_workspace_features f where f.workspace_id=new.workspace_id and f.delta_upload and f.private_reservations) then return new;end if;
+
+ if new.workspace_id is distinct from old.workspace_id or new.year is distinct from old.year then
+   delete from wm_delta_private.year_changes where (workspace_id=old.workspace_id and year=old.year) or (workspace_id=new.workspace_id and year=new.year);
+   return new;
+ end if;
+ -- Legacy or administrative writes remain compatible. Invalidate the history
+ -- rather than expose it or infer a patch from an unauthenticated writer.
+ if not exists(select 1 from public.wm_workspace_features f where f.workspace_id=new.workspace_id and f.delta_upload)
+    or auth.uid() is null or not exists(select 1 from public.wm_workspace_members m where m.workspace_id=new.workspace_id and m.user_id=auth.uid()) then
+   delete from wm_delta_private.year_changes where workspace_id=new.workspace_id and year=new.year;
+   return new;
+ end if;
  -- Bounded retention; expired rows are never readable, and are deleted on
  -- the next write to the same year. No periodic polling or separate cron.
  delete from wm_delta_private.year_changes where workspace_id=new.workspace_id and year=new.year and recorded_at<clock_timestamp()-interval '7 days';
@@ -86,7 +95,30 @@ begin
  return new;
 end $$;
 revoke all on function wm_delta_private.capture_change() from public,anon,authenticated;
+
 create trigger wm_capture_delta_history after update on public.app_state for each row execute function wm_delta_private.capture_change();
+-- Mixed old/new clients can send their own updated_at. For enabled workspaces
+-- use a strictly increasing revision even for legacy or equal-clock writes.
+-- The old client still receives the committed server revision.
+create function wm_delta_private.advance_revision() returns trigger
+language plpgsql security definer set search_path=pg_catalog as $
+begin
+ if exists(select 1 from public.wm_workspace_features f where f.workspace_id=new.workspace_id and f.delta_upload) then
+   new.updated_at:=greatest(clock_timestamp(),old.updated_at+interval '1 microsecond');
+ end if;
+ return new;
+end $;
+revoke all on function wm_delta_private.advance_revision() from public,anon,authenticated;
+create trigger wm_delta_monotonic_revision before update on public.app_state for each row execute function wm_delta_private.advance_revision();
+-- A deleted/re-created year must never inherit an earlier delta chain.
+create function wm_delta_private.clear_deleted_history() returns trigger
+language plpgsql security definer set search_path=pg_catalog as $
+begin
+ delete from wm_delta_private.year_changes where workspace_id=old.workspace_id and year=old.year;
+ return old;
+end $;
+revoke all on function wm_delta_private.clear_deleted_history() from public,anon,authenticated;
+create trigger wm_delta_clear_deleted_history after delete on public.app_state for each row execute function wm_delta_private.clear_deleted_history();
 -- STABLE gives one consistent database snapshot for current revision and history.
 create function public.wm_get_year_delta_v1(p_workspace uuid,p_year integer,p_base timestamptz)
 returns jsonb language plpgsql stable security invoker set search_path=pg_catalog as $$
@@ -94,7 +126,7 @@ declare target timestamptz; cursor_stamp timestamptz:=p_base; step_row record; s
 begin
  if auth.uid() is null or not exists(select 1 from public.wm_workspace_members m where m.workspace_id=p_workspace and m.user_id=auth.uid())
    then raise exception using errcode='42501',message='WM_DELTA_MEMBER_REQUIRED';end if;
- if not exists(select 1 from public.wm_workspace_features f where f.workspace_id=p_workspace and f.delta_upload and f.private_reservations)
+ if not exists(select 1 from public.wm_workspace_features f where f.workspace_id=p_workspace and f.delta_upload)
    then return jsonb_build_object('mode','full_required');end if;
  if p_year not between 2020 and 2100 or p_base is null then raise exception using errcode='22023',message='WM_DELTA_INVALID';end if;
  select a.updated_at into target from public.app_state a where a.workspace_id=p_workspace and a.year=p_year;
