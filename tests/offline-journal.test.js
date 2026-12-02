@@ -243,11 +243,11 @@ test('sync has no idle polling, no clean write, and reuses acknowledged revision
  const p=phone(data,net,runtime);
  p(`writeLocal(s,[])`);
  await p('initCloud()');
- assert.deepEqual(observed,[['GET','updated_at'],['GET','data,updated_at']]);
+ assert.deepEqual(observed,[['GET','private_reservations,delta_upload'],['GET','updated_at'],['GET','data,updated_at']]);
  assert.deepEqual(timerDelays,[],'no periodic requests when idle');
  observed.length=0;
  await phone(data,net,runtime)('initCloud()');
- assert.deepEqual(observed,[['GET','updated_at']],'unchanged data is not downloaded after restart');
+ assert.deepEqual(observed,[['GET','private_reservations,delta_upload'],['GET','updated_at']],'only capability and revision metadata after restart; no year body');
  assert.deepEqual(timerDelays,[]);
 });
 test('quota errors do not poll; transient failures retry only pending work, with a cap',async()=>{

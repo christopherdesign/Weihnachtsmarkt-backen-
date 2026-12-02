@@ -110,6 +110,12 @@ public class MainActivity extends Activity {
         }
 
         @Override
+        public void onPageStarted(WebView view, String url, Bitmap icon) {
+            super.onPageStarted(view, url, icon);
+            if (isAllowedReleaseUrl(url)) offlineNoticeShown = false;
+        }
+
+        @Override
         public void onPageFinished(WebView view, String url) {
             super.onPageFinished(view, url);
             if (isAllowedReleaseUrl(url)) offlineNoticeShown = false;
