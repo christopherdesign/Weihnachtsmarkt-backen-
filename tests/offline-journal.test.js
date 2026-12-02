@@ -234,7 +234,9 @@ test('sync has no idle polling, no clean write, and reuses acknowledged revision
  const stamp='2026-11-20T12:00:00Z';
  const observed=[];
  const net=async(url,{method='GET'}={})=>{
-   const select=new URL(url).searchParams.get('select');observed.push([method,select]);
+   const u=new URL(url),select=u.searchParams.get('select');
+   if(u.pathname.endsWith('/wm_device_status'))return {ok:true,text:async()=>JSON.stringify([])};
+   observed.push([method,select]);
    return {ok:true,text:async()=>JSON.stringify([select==='updated_at'?{updated_at:stamp}:{data:backup,updated_at:stamp}])};
  };
  const timerDelays=[];
