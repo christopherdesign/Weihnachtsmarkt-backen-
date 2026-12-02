@@ -253,9 +253,9 @@ test('update checkpoint preserves the old journals and blocks startup on storage
        await page.goto(preview+'/#existing-workspace');
        if(mode!=='success'){
          await page.locator('#previousRelease').waitFor();
-         assert.equal(await page.locator('#previousRelease').getAttribute('href'),'/mobile-releases/10.5.5/index.html#existing-workspace');
+         assert.equal(await page.locator('#previousRelease').getAttribute('href'),'/mobile-releases/10.5.6-transition.2/index.html#existing-workspace');
          assert.ok(!requested.includes('app1.txt'),mode+' ran the new app');
-         assert.equal(await page.evaluate(()=>localStorage.getItem('wm_update_activated_10.5.6')),null);
+         assert.equal(await page.evaluate(()=>localStorage.getItem('wm_update_activated_10.5.6-storage1')),null);
          assert.equal(await page.evaluate(()=>localStorage.getItem('wm_backen_v2')),mode==='missing-origin'?null:oldLegacy);
          assert.equal(await page.evaluate(()=>localStorage.getItem('wm_backen_journal_v1_2025')),mode==='missing-origin'?null:mode==='invalid'?'{kaputt':oldPending);
          continue;
@@ -267,14 +267,14 @@ test('update checkpoint preserves the old journals and blocks startup on storage
        await page.evaluate(()=>localStorage.setItem('wm_backen_v2',JSON.stringify({year:2026,production:{cookie:5}})));
        await page.reload();await page.locator('#updateSafetyStatus').waitFor({state:'hidden'});
        assert.equal((await page.evaluate(()=>window.WMStartupCheckpoint.exportCopy())).digest,data.digest,'ordinary restart does not overwrite original checkpoint');
-       await page.evaluate(()=>localStorage.removeItem('wm_update_activated_10.5.6'));
+       await page.evaluate(()=>localStorage.removeItem('wm_update_activated_10.5.6-storage1'));
        await page.reload();await page.locator('#previousRelease').waitFor();
        assert.equal((await page.evaluate(()=>window.WMStartupCheckpoint.exportCopy())).digest,data.digest,'a lost marker must not erase the earlier backup');
-       await page.evaluate(digest=>localStorage.setItem('wm_update_activated_10.5.6',digest),data.digest);
+       await page.evaluate(digest=>localStorage.setItem('wm_update_activated_10.5.6-storage1',digest),data.digest);
        await page.evaluate(()=>new Promise((resolve,reject)=>{
          const req=indexedDB.open('wm-update-checkpoints-v1',1);
          req.onsuccess=()=>{const db=req.result,tx=db.transaction('snapshots','readwrite');
-           tx.objectStore('snapshots').delete('10.5.6');
+           tx.objectStore('snapshots').delete('10.5.6-storage1');
            tx.oncomplete=()=>{db.close();resolve()};tx.onerror=()=>reject(tx.error)};
          req.onerror=()=>reject(req.error);
        }));

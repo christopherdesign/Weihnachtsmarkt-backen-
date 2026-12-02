@@ -1,0 +1,757 @@
+
+const KEY='wm_backen_v2';
+const ACTIVE_YEAR_KEY='wm_backen_active_year';
+const YEAR_KEY_PREFIX='wm_backen_year_';
+const DEVICE_KEY='wm_backen_device_id';
+const PENDING_YEAR_PREFIX='wm_backen_journal_v1_';
+const WORKSPACE_KEY='wm_backen_workspace_id';
+const WORKSPACE_ID_PATTERN=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SUPABASE_URL='https://pefkhiqzsaraiomtdkwh.supabase.co';
+const SUPABASE_KEY='sb_publishable_L2btgUZjvNwNKmqo69csKQ_H_UwkjBx';
+const IS_PRODUCTION_DEPLOYMENT=location.hostname==='weihnachtsmarkt-backen.vercel.app';
+let cloudReady=false, cloudTimer=null, syncInFlight=false, syncAgain=false;
+let compareYear=null;
+const defaults={
+ year:new Date().getFullYear(),family1:'Römer',family2:'Rusche',powerPrice:.25,salePrices:{cookie:0,horn:0,mixed:0},
+ shopping:[
+  {name:'Weißer Kandis',qty:0,unit:'kg',cost:0,done:false},
+  {name:'Margarine',qty:0,unit:'kg',cost:0,done:false},
+  {name:'Mehl',qty:0,unit:'kg',cost:0,done:false},
+  {name:'Eier',qty:0,unit:'Stück',cost:0,done:false},
+  {name:'Zimt',qty:0,unit:'TL',cost:0,done:false},
+  {name:'Zucker',qty:0,unit:'kg',cost:0,done:false},
+  {name:'Vanillezucker',qty:0,unit:'Stück',cost:0,done:false},
+  {name:'Backpulver',qty:0,unit:'TL',cost:0,done:false},
+  {name:'Kuvertüre / Schokolade',qty:0,unit:'kg',cost:0,done:false},
+  {name:'Sonstiges',qty:0,unit:'Stück',cost:0,done:false}
+ ],
+ purchase:{buyerKey:'family1',buyer:'Familie 1',store:'',date:''},
+ planning:{hornBatches:0,cookieBatches:0,cookieKg:0,chocPerKg:200},
+ production:{cookie:0,horn:0,mixed:0},
+ productionEntries:[],productionHistoryMigrated:false,
+ sales:{cookieMade:0,cookieSold:0,cookiePrice:0,hornMade:0,hornSold:0,hornPrice:0,mixedSold:0,mixedPrice:0},
+ energyLogs:[],
+ saleEntries:[],
+ purchaseEntries:[],
+ oven:{watts:3000,elapsed:0,running:false,startAt:null},
+ iron:{count:1,wattsEach:800,elapsed:0,running:false,startAt:null},
+ machine:{watts:1000,elapsed:0,running:false,startAt:null},
+ stove:{watts:1400,elapsed:0,running:false,startAt:null}
+};
+const n=v=>Number(String(v??'').replace(',','.'))||0;
+function deep(x){return JSON.parse(JSON.stringify(x))}
+const nowIso=()=>new Date().toISOString();
+function makeId(prefix='id'){
+ const id=globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
+ return prefix+'-'+id;
+}
+function hashText(value){
+ let h=2166136261;for(const c of String(value)){h^=c.charCodeAt(0);h=Math.imul(h,16777619)}
+ return (h>>>0).toString(36);
+}
+function deviceId(){
+ let id=localStorage.getItem(DEVICE_KEY);
+ if(!id){id=makeId('device');localStorage.setItem(DEVICE_KEY,id)}
+ return id;
+}
+function workspaceId(){
+ const stored=localStorage.getItem(WORKSPACE_KEY)||'';
+ return WORKSPACE_ID_PATTERN.test(stored)?stored.toLowerCase():'';
+}
+function workspaceShareUrl(){
+ const id=workspaceId();if(!id)return '';
+ const u=new URL(location.href);u.hash='workspace='+id;return u.toString();
+}
+function bindWorkspace(id){
+ if(!WORKSPACE_ID_PATTERN.test(id||''))return 'invalid';
+ const current=workspaceId(),next=id.toLowerCase();
+ if(current&&current!==next)return 'different';
+ if(!current){
+   // Unbound local records must be verified before an initial association.
+   const hasLocalData=availableYears().some(year=>{
+     const record=readYearRecord(year);
+     const state=record?.state||archivedYear(year)||(year===Number(s.year)?s:null);
+     return Boolean(record?.pending?.length||record?.cloudRevision||
+       (state&&!isPristineLocalState(state)));
+   });
+   if(hasLocalData)return 'unverified';
+ }
+ localStorage.setItem(WORKSPACE_KEY,next);return 'bound';
+}
+const SYNC_PATHS=[
+ 'family1','family2','powerPrice','salePrices.cookie','salePrices.horn','salePrices.mixed',
+ 'purchase.buyer','purchase.store','purchase.date','planning.hornBatches','planning.cookieBatches',
+ 'planning.cookieKg','planning.chocPerKg','production.cookie','production.horn','production.mixed','productionHistoryMigrated',
+ 'oven.watts','oven.elapsed','oven.running','oven.startAt','iron.count','iron.wattsEach','iron.elapsed','iron.running','iron.startAt',
+ 'machine.watts','machine.elapsed','machine.running','machine.startAt','stove.watts','stove.elapsed','stove.running','stove.startAt'
+];
+const ARRAY_KEYS=['shopping','saleEntries','energyLogs','purchaseEntries','productionEntries'];
+function getPath(obj,path){return path.split('.').reduce((v,k)=>v==null?undefined:v[k],obj)}
+function setPath(obj,path,value){const parts=path.split('.');let cur=obj;parts.slice(0,-1).forEach(k=>cur=cur[k]||(cur[k]={}));cur[parts.at(-1)]=deep(value)}
+function same(a,b){return JSON.stringify(a)===JSON.stringify(b)}
+function entityId(kind,item,index){
+ if(item?.id)return String(item.id);
+ if(kind==='shopping')return 'shop-'+hashText(String(item?.name||'artikel').trim().toLocaleLowerCase('de-DE'));
+ const clean={...item};delete clean._updatedAt;delete clean.id;
+ return kind.slice(0,4)+'-'+hashText(JSON.stringify(clean))+'-'+index;
+}
+function ensureSyncShape(state,sourceStamp){
+ const stamp=sourceStamp||state?._sync?.migratedAt||nowIso();
+ state._sync={schema:2,deviceId:deviceId(),migratedAt:stamp,fieldClocks:{},tombstones:{},...(state._sync||{})};
+ state._sync.fieldClocks={...(state._sync.fieldClocks||{})};
+ state._sync.tombstones={...(state._sync.tombstones||{})};
+ ARRAY_KEYS.forEach(kind=>{
+   state._sync.tombstones[kind]={...(state._sync.tombstones[kind]||{})};
+   const items=getPath(state,kind)||[];
+   setPath(state,kind,items.map((item,i)=>({...item,id:entityId(kind,item,i),_updatedAt:item._updatedAt||stamp})));
+ });
+ return state;
+}
+let s=load();
+let lastSavedSnapshot=deep(s);
+let saleDraft={cookie:0,horn:0,mixed:0};
+let productionDraft={cookie:0,horn:0,mixed:0};
+let pendingReceiptPhoto=null;
+function normalizeState(old, yearOverride, sourceStamp){
+ const base=deep(defaults), merged={...base,...(old||{})};
+ merged.sales={...deep(defaults.sales),...((old&&old.sales)||{})};
+ merged.salePrices={...deep(defaults.salePrices),...((old&&old.salePrices)||{})};
+ if(old && !old.salePrices && old.sales){
+   merged.salePrices.cookie=n(old.sales.cookiePrice);
+   merged.salePrices.horn=n(old.sales.hornPrice);
+   merged.salePrices.mixed=n(old.sales.mixedPrice);
+ }
+ merged.oven={...deep(defaults.oven),...((old&&old.oven)||{})};
+ merged.iron={...deep(defaults.iron),...((old&&old.iron)||{})};
+ merged.machine={...deep(defaults.machine),...((old&&old.machine)||{})};
+ merged.stove={...deep(defaults.stove),...((old&&old.stove)||{})};
+ merged.purchase={...deep(defaults.purchase),...((old&&old.purchase)||{})};
+ if(!merged.purchase.buyerKey){
+   merged.purchase.buyerKey=merged.purchase.buyer===merged.family2?'family2':merged.purchase.buyer==='Gemeinsam / Neutral'?'neutral':'family1';
+ }
+ merged.planning={...deep(defaults.planning),...((old&&old.planning)||{})};
+ if(!Array.isArray(merged.shopping)) merged.shopping=deep(defaults.shopping);
+ merged.shopping=merged.shopping.map(x=>({...x,qty:Math.max(0,Math.round(n(x.qty))),unitPrice:x.unitPrice!==undefined?n(x.unitPrice):(n(x.qty)>0?n(x.cost)/n(x.qty):0)}));
+ merged.energyLogs=Array.isArray(old&&old.energyLogs)?old.energyLogs:[];
+ merged.saleEntries=Array.isArray(old&&old.saleEntries)?old.saleEntries:[];
+ merged.purchaseEntries=Array.isArray(old&&old.purchaseEntries)?old.purchaseEntries.map(entry=>{
+   if(entry.buyerKey)return entry;
+   if(entry.buyer===merged.family1)return {...entry,buyerKey:'family1'};
+   if(entry.buyer===merged.family2)return {...entry,buyerKey:'family2'};
+   if(entry.buyer==='Gemeinsam / Neutral'||entry.buyer==='Neutral')return {...entry,buyerKey:'neutral'};
+   return entry;
+ }):[];
+ merged.productionEntries=Array.isArray(old&&old.productionEntries)?old.productionEntries:[];
+ merged.production={...deep(defaults.production),...((old&&old.production)||{})};
+ if(!merged.saleEntries.length && old && old.sales){
+   const hasOld=n(old.sales.cookieSold)||n(old.sales.hornSold)||n(old.sales.mixedSold);
+   if(hasOld) merged.saleEntries.push({
+     id:'legacy-'+Date.now(),date:(old.year||yearOverride||new Date().getFullYear())+'-12-01',
+     cookieQty:n(old.sales.cookieSold),cookiePrice:n(old.sales.cookiePrice),
+     hornQty:n(old.sales.hornSold),hornPrice:n(old.sales.hornPrice),
+     mixedQty:n(old.sales.mixedSold),mixedPrice:n(old.sales.mixedPrice)
+   });
+ }
+ if(!(old&&old.production)){
+   const sold=merged.saleEntries.reduce((a,e)=>{a.cookie+=n(e.cookieQty);a.horn+=n(e.hornQty);a.mixed+=n(e.mixedQty);return a},{cookie:0,horn:0,mixed:0});
+   merged.production.cookie=Math.max(n(old&&old.sales&&old.sales.cookieMade),sold.cookie);
+   merged.production.horn=Math.max(n(old&&old.sales&&old.sales.hornMade),sold.horn);
+   merged.production.mixed=Math.max(0,sold.mixed);
+ }
+ merged.production.cookie=Math.max(0,Math.round(n(merged.production.cookie)));
+ merged.production.horn=Math.max(0,Math.round(n(merged.production.horn)));
+ merged.production.mixed=Math.max(0,Math.round(n(merged.production.mixed)));
+ if(!(old&&old.productionHistoryMigrated)){
+   const total=merged.production.cookie+merged.production.horn+merged.production.mixed;
+   if(total&&!merged.productionEntries.length){
+     merged.productionEntries.push({id:'production-legacy-'+(yearOverride||merged.year),date:'',cookieQty:merged.production.cookie,hornQty:merged.production.horn,mixedQty:merged.production.mixed,legacy:true,createdAt:sourceStamp||nowIso()});
+   }
+   merged.productionHistoryMigrated=true;
+ }
+ if(!old || !old.family1 || old.family1==='Familie 1') merged.family1='Römer';
+ if(!old || !old.family2 || old.family2==='Familie 2') merged.family2='Rusche';
+ if(!old || old.powerPrice===undefined || Number(old.powerPrice)===0.22) merged.powerPrice=.25;
+ if(yearOverride) merged.year=Number(yearOverride);
+ return ensureSyncShape(merged,sourceStamp);
+}
+function readYearRecord(year){
+ const raw=localStorage.getItem(PENDING_YEAR_PREFIX+year);
+ if(raw===null)return null;
+ const record=JSON.parse(raw);
+ if(!record?.state||Number(record.state.year)!==Number(year)||!Array.isArray(record.pending))throw new Error('Lokaler Jahresstand beschädigt');
+ return record;
+}
+function load(){
+ try{
+   const legacy=JSON.parse(localStorage.getItem(KEY)||'null');
+   const active=Number(localStorage.getItem(ACTIVE_YEAR_KEY)) || Number(legacy?.year) || new Date().getFullYear();
+   const archived=JSON.parse(localStorage.getItem(YEAR_KEY_PREFIX+active)||'null');
+   const data=readYearRecord(active)?.state || archived || legacy || null;
+   const normalized=normalizeState(data,active,data?._sync?.migratedAt||nowIso());
+   if(legacy && !archived){
+      localStorage.setItem(YEAR_KEY_PREFIX+active,JSON.stringify(normalized));
+      localStorage.setItem(ACTIVE_YEAR_KEY,String(active));
+   }
+   return normalized;
+ }catch(e){return normalizeState(null,new Date().getFullYear())}
+}
+function markLocalChanges(previous,current){
+ const stamp=new Date(Math.max(Date.now(),(Date.parse(previous?._sync?.lastLocalChange)||0)+1)).toISOString();
+ current._sync=ensureSyncShape(current,current?._sync?.migratedAt)._sync;
+ SYNC_PATHS.forEach(path=>{if(!same(getPath(previous,path),getPath(current,path)))current._sync.fieldClocks[path]=stamp});
+ ARRAY_KEYS.forEach(kind=>{
+   const beforeItems=getPath(previous,kind)||[],afterItems=getPath(current,kind)||[];
+   const before=new Map(beforeItems.map((x,i)=>[entityId(kind,x,i),x]));
+   const after=new Map(afterItems.map((x,i)=>[entityId(kind,x,i),x]));
+   setPath(current,kind,afterItems.map((item,i)=>{
+     const id=entityId(kind,item,i),old=before.get(id);
+     return {...item,id,_updatedAt:!old||!same({...old,_updatedAt:undefined},{...item,_updatedAt:undefined})?stamp:(item._updatedAt||old._updatedAt||stamp)};
+   }));
+   before.forEach((_,id)=>{if(!after.has(id))current._sync.tombstones[kind][id]=stamp});
+ });
+ current._sync.deviceId=current._sync.deviceId||deviceId();
+ current._sync.lastLocalChange=stamp;
+}
+function writeLocal(state,pending,extras={}){
+ const key=PENDING_YEAR_PREFIX+state.year;
+ const previous=readYearRecord(state.year);
+ // State and pending IDs become durable in a single storage operation.
+ const record={...previous,...extras,state,pending:pending??previous?.pending??[]};
+ localStorage.setItem(key,JSON.stringify(record));
+}
+function pendingYears(){
+ const years=[];
+ for(let i=0;i<localStorage.length;i++){
+   const key=localStorage.key(i)||'';
+   if(key.startsWith(PENDING_YEAR_PREFIX)){
+     const year=Number(key.slice(PENDING_YEAR_PREFIX.length));
+     if(readYearRecord(year)?.pending.length)years.push(year);
+   }
+ }
+ return years;
+}
+function save(operation){
+ if(same(lastSavedSnapshot,s))return;
+ try{
+   const previous=readYearRecord(s.year);
+   markLocalChanges(lastSavedSnapshot,s);
+   const id=operation?.id||makeId('change');
+   const labels={saleEntries:'Verkauf',productionEntries:'Produktion',purchaseEntries:'Einkauf',energyLogs:'Energie',shopping:'Einkaufsliste'};
+   const targets=[];
+   for(const [kind,label] of Object.entries(labels)){
+     const before=new Map((lastSavedSnapshot[kind]||[]).map(x=>[x.id,x]));
+     const after=new Map((s[kind]||[]).map(x=>[x.id,x]));
+     for(const key of new Set([...before.keys(),...after.keys()]))if(key&&!same(before.get(key),after.get(key)))targets.push({label,id:key});
+   }
+   const customer=operation&&(s.reservations||[]).find(r=>r.id===operation.reservationId)?.name;
+   writeLocal(s,[...(previous?.pending||[]),id],{details:{...previous?.details,[id]:{at:nowIso(),targets,operation,customer}}});
+ }catch(error){
+   s=deep(lastSavedSnapshot);
+   setSyncStatus('Speicherfehler – Änderung nicht gespeichert',false);
+   throw error;
+ }
+ lastSavedSnapshot=deep(s);
+ setSyncStatus('Lokal gespeichert',false);
+ if(IS_PRODUCTION_DEPLOYMENT&&navigator.onLine)queueCloudSave();
+}
+function queueCloudSave(){
+ clearTimeout(cloudTimer);
+ cloudTimer=setTimeout(()=>{cloudTimer=null;saveCloudState()},2500);
+}
+const DEVICE_DIAG_KEY='wm_backen_device_diagnostics_v1';
+let deviceDiagnostics={};
+try{deviceDiagnostics=JSON.parse(localStorage.getItem(DEVICE_DIAG_KEY)||'{}')||{}}catch(_error){}
+let diagnosticsWrittenAt=0;
+function updateDeviceDiagnostics(values,force=false){
+ deviceDiagnostics={...deviceDiagnostics,...values};
+ const at=Date.now();
+ if(force||at-diagnosticsWrittenAt>=60000){
+   try{localStorage.setItem(DEVICE_DIAG_KEY,JSON.stringify(deviceDiagnostics));diagnosticsWrittenAt=at}catch(_error){}
+ }
+}
+// Auth credentials deliberately use a different key from all data/export prefixes.
+const WM_AUTH_SESSION_KEY='wm_device_auth_session_v1';
+// Transitional legacy access; remove only after all retained workspaces have a secure migration path.
+const WM_LEGACY_BRIDGE=true;
+let wmApprovedWorkspace='';
+function reservationsWritable(){return !IS_PRODUCTION_DEPLOYMENT||(!WM_LEGACY_BRIDGE&&!!wmApprovedWorkspace&&wmApprovedWorkspace===workspaceId());}
+function createDeviceAuth({storage,request,base,key,now=()=>Date.now()}){
+ let inflight=null,approved=null;
+ const error=(message,status=403)=>Object.assign(new Error(message),{status,deviceAuth:true});
+ const uuid=value=>typeof value==='string'&&WORKSPACE_ID_PATTERN.test(value);
+ function session(){
+   const raw=storage.getItem(WM_AUTH_SESSION_KEY);
+   if(raw===null)return null;
+   try{const s=JSON.parse(raw);
+     if(!uuid(s.userId)||typeof s.accessToken!=='string'||!s.accessToken||
+       typeof s.refreshToken!=='string'||!s.refreshToken||!Number.isFinite(s.expiresAt))throw Error();
+     return s;
+   }catch(_){throw error('Gerätesitzung beschädigt – bitte Freigabe prüfen');}
+ }
+ async function call(path,method='GET',body,token){
+   const headers={apikey:key,'Content-Type':'application/json'};
+   if(token)headers.Authorization='Bearer '+token;
+   const response=await request(base+path,{method,headers,cache:'no-store',signal:AbortSignal.timeout(15000),...(body===undefined?{}:{body:JSON.stringify(body)})});
+   if(!response.ok)throw error('Gerätefreigabe nicht verfügbar (HTTP '+response.status+')',response.status);
+   return response.json();
+ }
+ function persist(result,prior){
+   const userId=result?.user?.id||prior?.userId;
+   const expiry=result?.expires_at??(Math.floor(now()/1000)+Number(result?.expires_in));
+   if(!uuid(userId)||prior&&prior.userId!==userId||typeof result?.access_token!=='string'||!result.access_token||
+     typeof result?.refresh_token!=='string'||!result.refresh_token||!Number.isFinite(expiry))throw error('Geräteidentität konnte nicht bestätigt werden');
+   const next={userId,accessToken:result.access_token,refreshToken:result.refresh_token,expiresAt:expiry*1000};
+   storage.setItem(WM_AUTH_SESSION_KEY,JSON.stringify(next));approved=null;return next;
+ }
+ function exclusive(fn){
+   if(inflight)return inflight;
+   const run=()=>fn();
+   inflight=Promise.resolve().then(()=>globalThis.navigator?.locks?.request?
+     globalThis.navigator.locks.request('wm-device-auth',run):run()).finally(()=>{inflight=null});
+   return inflight;
+ }
+ async function enroll(){
+   return exclusive(async()=>{
+     const existing=session();if(existing)return existing.userId;
+     const result=await call('/auth/v1/signup','POST',{data:{}});
+     return persist(result).userId;
+   });
+ }
+ async function authorize(workspace){
+   if(!uuid(workspace))throw error('Kein bestätigter Arbeitsbereich');
+   const s=await exclusive(async()=>{
+     const current=session();if(!current)throw Object.assign(error('Gerät noch nicht freigegeben'),{legacyAllowed:true});
+     if(current.expiresAt>now()+60000)return current;
+     const fresh=await call('/auth/v1/token?grant_type=refresh_token','POST',{refresh_token:current.refreshToken});
+     return persist(fresh,current);
+   });
+   if(!s?.accessToken)throw error('Gerätefreigabe erneut prüfen');
+   if(approved?.workspace===workspace&&approved?.userId===s.userId&&approved?.token===s.accessToken&&approved.until>now())return s;
+   const rows=await call('/rest/v1/wm_workspace_members?select=workspace_id,user_id&workspace_id=eq.'+encodeURIComponent(workspace)+'&user_id=eq.'+encodeURIComponent(s.userId),'GET',undefined,s.accessToken);
+   if(!Array.isArray(rows)||!rows.some(r=>r.workspace_id===workspace&&r.user_id===s.userId))throw Object.assign(error('Gerät wartet auf einmalige Freigabe'),{legacyAllowed:true});
+   approved={workspace,userId:s.userId,token:s.accessToken,until:now()+60000};
+   return s;
+ }
+ return {enroll,authorize,userId:()=>session()?.userId||''};
+}
+let wmDeviceAuth;
+function deviceAuth(){
+ return wmDeviceAuth||(wmDeviceAuth=createDeviceAuth({storage:localStorage,request:(...args)=>fetch(...args),base:SUPABASE_URL,key:SUPABASE_KEY}));
+}
+async function cloudRequest(path,options={}){
+ const workspace=workspaceId();
+ if(!workspace){const error=new Error('Kein bestätigter Arbeitsbereich');error.status=403;throw error}
+ let auth;
+ try{auth=await deviceAuth().authorize(workspace);wmApprovedWorkspace=workspace;}
+ catch(e){wmApprovedWorkspace='';if(!WM_LEGACY_BRIDGE||!e.legacyAllowed)throw e;}
+ const headers=Object.assign({
+   'apikey':SUPABASE_KEY,
+   'Authorization':'Bearer '+(auth?.accessToken||SUPABASE_KEY),
+   'x-workspace-id':workspace,
+   'Content-Type':'application/json'
+ },options.headers||{});
+ const r=await fetch(SUPABASE_URL+'/rest/v1/'+path,Object.assign({cache:'no-store',signal:AbortSignal.timeout(15000)},options,{headers}));
+ if(!r.ok){const detail=await r.text();const error=new Error('Cloud '+r.status);error.status=r.status;error.detail=detail;throw error}
+ const body=await r.text();const data=body?JSON.parse(body):null;
+ updateDeviceDiagnostics({lastContactAt:nowIso()});return data;
+}
+function newerStamp(a,b){return String(a||'')>=String(b||'')?a:b}
+const productionKinds=['cookie','horn','mixed'];
+function productionHistoryTotal(state,kind){
+ return (state?.productionEntries||[]).reduce((sum,entry)=>sum+n(entry[kind+'Qty']),0);
+}
+function productionOffset(state,kind){
+ return n(state?.production?.[kind])-productionHistoryTotal(state,kind);
+}
+function productionOffsetsDiffer(a,b){
+ return !!a&&!!b&&productionKinds.some(k=>productionOffset(a,k)!==productionOffset(b,k));
+}
+function pendingProductionIds(record,ids){
+ return ids.filter(id=>(record?.details?.[id]?.targets||[]).some(t=>t.label==='Produktion'));
+}
+function mergeStates(localRaw,cloudRaw,year,cloudStamp){
+ const local=normalizeState(localRaw,year,localRaw?._sync?.migratedAt);
+ const remote=normalizeState(cloudRaw,year,cloudRaw?._sync?.migratedAt||cloudStamp);
+ const merged=deep(local),lc=local._sync.fieldClocks||{},rc=remote._sync.fieldClocks||{};
+ SYNC_PATHS.forEach(path=>{
+   const lv=getPath(local,path),rv=getPath(remote,path),lt=lc[path]||'',rt=rc[path]||'';
+   if(rt>lt)setPath(merged,path,rv);
+   else if(!lt&&!rt&&!same(lv,rv)){
+     const def=getPath(normalizeState(null,year,'1970-01-01T00:00:00.000Z'),path);
+     if(same(lv,def)&&!same(rv,def))setPath(merged,path,rv);
+   }
+ });
+ merged._sync.fieldClocks={...rc,...lc};
+ Object.keys(merged._sync.fieldClocks).forEach(path=>merged._sync.fieldClocks[path]=newerStamp(lc[path],rc[path]));
+ ARRAY_KEYS.forEach(kind=>{
+   const tomb={...(remote._sync.tombstones?.[kind]||{}),...(local._sync.tombstones?.[kind]||{})};
+   Object.keys(tomb).forEach(id=>tomb[id]=newerStamp(local._sync.tombstones?.[kind]?.[id],remote._sync.tombstones?.[kind]?.[id]));
+   const items=new Map();
+   [...(getPath(remote,kind)||[]),...(getPath(local,kind)||[])].forEach((item,i)=>{
+     const id=entityId(kind,item,i),old=items.get(id);
+     if(!old||String(item._updatedAt||'')>=String(old._updatedAt||''))items.set(id,{...item,id});
+   });
+   setPath(merged,kind,[...items.values()].filter(item=>kind==='purchaseEntries'?!Object.hasOwn(tomb,item.id):String(tomb[item.id]||'')<String(item._updatedAt||'')));
+   merged._sync.tombstones[kind]=tomb;
+ });
+ // Production totals must follow the union of the unique batch records,
+ // not just the most recent scalar counter. Preserve any identical legacy
+ // offset; never silently repair an existing historical discrepancy.
+ for(const k of productionKinds){
+   const offset=productionOffset(local,k);
+   const total=productionHistoryTotal(merged,k)+offset;
+   if(offset===productionOffset(remote,k)&&Number.isSafeInteger(total)&&total>=0)merged.production[k]=total;
+ }
+ merged._sync.schema=2;
+ merged._sync.deviceId=[local._sync.deviceId,remote._sync.deviceId].filter(Boolean).sort()[0]||deviceId();
+ merged._sync.migratedAt=[local._sync.migratedAt,remote._sync.migratedAt].filter(Boolean).sort()[0]||nowIso();
+ delete merged._sync.lastLocalChange;
+ return normalizeState(merged,year,merged._sync.migratedAt);
+}
+async function getCloudRow(year){
+ const rows=await cloudRequest('app_state?workspace_id=eq.'+encodeURIComponent(workspaceId())+'&year=eq.'+Number(year)+'&select=data,updated_at&limit=1');
+ return rows?.[0]||null;
+}
+async function getCloudStamp(year){
+ const rows=await cloudRequest('app_state?workspace_id=eq.'+encodeURIComponent(workspaceId())+'&year=eq.'+Number(year)+'&select=updated_at&limit=1');
+ return rows?.[0]?.updated_at||'';
+}
+function isPristineLocalState(state){
+ const clocks=state?._sync?.fieldClocks||{},tombstones=state?._sync?.tombstones||{};
+ const hasTombstones=Object.values(tombstones).some(group=>Object.keys(group||{}).length);
+ const shoppingChanged=(state.shopping||[]).some(item=>n(item.qty)||n(item.cost)||n(item.unitPrice)||item.done);
+ return !Object.keys(clocks).length&&!hasTombstones&&!shoppingChanged
+  &&!(state.reservations||[]).length&&!(state.saleEntries||[]).length&&!(state.energyLogs||[]).length&&!(state.purchaseEntries||[]).length&&!(state.productionEntries||[]).length
+  &&!n(state.production?.cookie)&&!n(state.production?.horn)&&!n(state.production?.mixed)
+  &&!n(state.sales?.cookieSold)&&!n(state.sales?.hornSold)&&!n(state.sales?.mixedSold);
+}
+function setSyncStatus(label,ok){
+ const l=$('syncLabel'),d=document.querySelector('.sync .dot'),c=$('cloudStatus');
+ const pending=pendingYears().reduce((count,year)=>count+readYearRecord(year).pending.length,0);
+ if(pending)label+=' · '+pending+' ausstehend';
+ if(l)l.textContent=label;
+ if(c)c.textContent=label;
+ if(d)d.style.background=ok?'#76d39b':'#ffd36e';
+ if(typeof globalThis.refreshSyncConflicts==='function')globalThis.refreshSyncConflicts();
+ if(typeof globalThis.renderDeviceDiagnostics==='function')globalThis.renderDeviceDiagnostics();
+}
+const cloudStamps=new Map();
+let cloudRetryTimer=null, retryAttempts=0;
+const RETRY_DELAYS=[15000,45000,120000];
+const requestedSyncRetries=new Set();
+function requestBackgroundRender(){
+ if(!globalThis.formRenderGuard?.defer())render();
+}
+const stockConflictHelp={
+ WM_RESERVATIONS_LEGACY_LOCK:'Reservierungen sind während des Übergangs geschützt. Lokale Buchung bleibt erhalten; bitte Freigabe und Datenstand prüfen.',
+ WM_PRODUCTION_HISTORY_MISMATCH:'Die Gesamtproduktion und die Produktionshistorie weichen zwischen den Geräten ab. Lokale Buchung sichern und beide Bestände prüfen; keine automatische Bestandskorrektur.',
+ WM_PURCHASE_DELETED:'Ein auf diesem Handy bearbeiteter Einkauf wurde auf einem anderen Gerät gelöscht. Lokale Änderung exportieren und vor einer Korrektur prüfen. Der gelöschte Eintrag wird nicht wiederhergestellt.',
+ WM_STOCK_INSUFFICIENT:'Freien Bestand prüfen. Verkauf, offene Reservierungsmenge oder Produktionskorrektur an den verfügbaren Bestand anpassen.',
+ WM_STOCK_STALE_RESERVATION:'Die Reservierung wurde auf einem anderen Gerät geändert. Mit dem aktuellen Stand abgleichen.',
+ WM_STOCK_PICKUP_SALE_MISMATCH:'Abholung und Verkauf stimmen nicht überein. Abholung über die Reservierung prüfen und korrigieren.',
+ WM_STOCK_INVALID_QUANTITY:'Die betroffene Menge prüfen; nur ganze, nichtnegative Stückzahlen sind zulässig.',
+ WM_STOCK_INVALID_SHAPE:'Der Datenstand kann nicht sicher übertragen werden. Lokale Sicherung exportieren und den Stand prüfen lassen.',
+ WM_STOCK_INVALID_RESERVATION:'Reservierung und Verlauf prüfen. Lokalen Stand vor einer Korrektur sichern.'
+};
+function holdSyncConflict(year,code,ids,cause=''){
+ const latest=readYearRecord(year);
+ if(!latest)return;
+ writeLocal(latest.state,latest.pending,{conflict:{code,ids:ids.filter(id=>latest.pending.includes(id)),cause,at:nowIso()}});
+}
+function cloudCandidate(local,remote,row,year,operations){
+ const merged=remote?(!local||isPristineLocalState(local)?remote:mergeStates(local,row.data,year,row.updated_at)):local;
+ if(!globalThis.Reservations||(!operations.length&&!Array.isArray(remote?.reservations)))return merged;
+ // Never merge reservation snapshots or their generated revenue entries by last-write-wins.
+ const pickupIds=new Set([...(local?.reservations||[]).flatMap(r=>r.pickups.map(p=>p.saleId)),...(remote?.reservations||[]).flatMap(r=>r.pickups.map(p=>p.saleId))]);
+ let candidate={...merged,reservations:deep(remote?.reservations||[]),
+   saleEntries:[...(merged.saleEntries||[]).filter(e=>!e.reservationId&&!pickupIds.has(e.id)),...(remote?.saleEntries||[]).filter(e=>e.reservationId)]};
+ for(const operation of operations){
+   try{candidate=Reservations.apply(candidate,operation)}
+   catch(error){error.reservationOperation=operation.id;throw error}
+ }
+ return candidate;
+}
+function deletedPurchaseConflicts(record,remote,ids){
+ const tombstones=remote?._sync?.tombstones?.purchaseEntries||{};
+ return ids.filter(id=>(record?.details?.[id]?.targets||[]).some(change=>
+   change.label==='Einkauf'&&Object.hasOwn(tombstones,change.id)&&record?.state?.purchaseEntries?.some(e=>e.id===change.id)));
+}
+async function syncYear(year,retryConflict=false){
+ for(let attempt=0;attempt<4;attempt++){
+   const stored=readYearRecord(year);
+   const local=stored?.state||archivedYear(year)||(Number(s.year)===year?lastSavedSnapshot:null);
+   const pending=stored?.pending||[];
+   if(stored?.conflict&&!retryConflict)return 'conflict';
+   const operations=pending.map(id=>stored?.details?.[id]?.operation).filter(Boolean);
+   const visibleStamp=await getCloudStamp(year);
+   const cachedRevision=cloudStamps.get(year)??(stored?.cloudWorkspaceId===workspaceId()?stored.cloudRevision:undefined);
+   if(!pending.length&&cachedRevision!==undefined&&cachedRevision===visibleStamp)return;
+   const row=visibleStamp?await getCloudRow(year):null;
+   if(visibleStamp&&!row)throw new Error('Cloud-Jahr beim Lesen verschwunden');
+   if(!row&&stored?.cloudRevision)throw new Error('Bestätigtes Cloud-Jahr fehlt; lokaler Stand bleibt unverändert');
+   if(!row&&(!local||isPristineLocalState(local))) {cloudStamps.set(year,'');return}
+   const remote=row?normalizeState(row.data,year,row.data?._sync?.migratedAt||row.updated_at):null;
+   const productionIds=pendingProductionIds(stored,pending);
+   if(productionIds.length&&productionOffsetsDiffer(local,remote)){
+     holdSyncConflict(year,'WM_PRODUCTION_HISTORY_MISMATCH',productionIds);return 'conflict';
+   }
+   const conflicts=deletedPurchaseConflicts(stored,remote,pending);
+   if(conflicts.length){holdSyncConflict(year,'WM_PURCHASE_DELETED',conflicts);return 'conflict'}
+   let merged;
+   try{merged=cloudCandidate(local,remote,row,year,operations)}
+   catch(error){
+     if(!error.reservationOperation)throw error;
+     holdSyncConflict(year,'WM_STOCK_STALE_RESERVATION',[error.reservationOperation],error.message);
+     return 'conflict';
+   }
+   let acknowledged=row?.updated_at||'';
+   // Preserve one-time V10.5.5 import; do not push normalized/read-only data back.
+   const mayUpload=pending.length>0||((!stored||stored.cloudImportPending===true)&&local&&!isPristineLocalState(local));
+   if(mayUpload&&(!remote||!same(merged,remote))){
+     const stamp=new Date(Math.max(Date.now(),(Date.parse(acknowledged)||0)+1)).toISOString();
+     const query='app_state?select=updated_at';
+     const options={headers:{Prefer:'return=representation'},body:JSON.stringify(row?{data:merged,updated_at:stamp}:{workspace_id:workspaceId(),year,data:merged,updated_at:stamp})};
+     let saved;
+     try{
+       saved=await cloudRequest(row?query+'&workspace_id=eq.'+encodeURIComponent(workspaceId())+'&year=eq.'+year+'&updated_at=eq.'+encodeURIComponent(acknowledged):query,{...options,method:row?'PATCH':'POST'});
+     }catch(error){
+       let code;try{code=JSON.parse(error.detail).message}catch{}
+       if(Object.hasOwn(stockConflictHelp,code)){holdSyncConflict(year,code,pending);return 'conflict'}
+       if(error.status===409)continue;
+       throw error;
+     }
+     if(!saved?.[0]?.updated_at)continue;
+     acknowledged=saved[0].updated_at;
+   }
+   const latest=readYearRecord(year);
+   const remaining=(latest?.pending||[]).filter(id=>!pending.includes(id));
+   const concurrent=remaining.length>0;
+   let next=merged, conflict=null;
+   if(concurrent){
+     const productionIds=pendingProductionIds(latest,remaining);
+     const deleted=deletedPurchaseConflicts(latest,merged,remaining);
+     if(productionIds.length&&productionOffsetsDiffer(latest.state,merged)){
+       next=latest.state;
+       conflict={code:'WM_PRODUCTION_HISTORY_MISMATCH',ids:productionIds,at:nowIso()};
+     }else if(deleted.length){
+       // An edit may have been saved after this sync started. Do not silently
+       // discard it when the incoming snapshot contains a purchase tombstone.
+       next=latest.state;
+       conflict={code:'WM_PURCHASE_DELETED',ids:deleted,at:nowIso()};
+     }else{
+       try{next=cloudCandidate(latest.state,merged,{data:merged,updated_at:acknowledged},year,remaining.map(id=>latest.details?.[id]?.operation).filter(Boolean))}
+       catch(error){
+         next=latest.state;
+         conflict={code:'WM_STOCK_STALE_RESERVATION',ids:[error.reservationOperation],cause:error.message,at:nowIso()};
+       }
+     }
+   }
+   if(concurrent&&latest.state._sync?.lastLocalChange)next._sync.lastLocalChange=latest.state._sync.lastLocalChange;
+   writeLocal(next,remaining,{conflict,cloudRevision:acknowledged,cloudWorkspaceId:workspaceId(),cloudImportPending:false,details:Object.fromEntries(remaining.filter(id=>latest?.details?.[id]).map(id=>[id,latest.details[id]]))});
+   if(acknowledged&&!remaining.length)updateDeviceDiagnostics({lastConfirmedAt:nowIso(),confirmedYear:year,confirmedCloudRevision:acknowledged},true);
+   if(Number(s.year)===year){s=next;lastSavedSnapshot=deep(s);requestBackgroundRender()}
+   cloudStamps.set(year,acknowledged);
+   return;
+ }
+ throw new Error('Cloud-Konflikt konnte nicht aufgelöst werden');
+}
+function hasRetryableWork(){
+ if(pendingYears().some(year=>!readYearRecord(year)?.conflict))return true;
+ // Older V10.5.5 storage has no pending journal. Permit bounded retries of
+ // its first protected import, not recurring retries for clean archives.
+ const record=readYearRecord(s.year);
+ return (!record||record.cloudImportPending===true)&&!isPristineLocalState(lastSavedSnapshot);
+}
+function saveCloudState(){return initCloud(true)}
+async function initCloud(force=false,resetRetries=false){
+ if(!IS_PRODUCTION_DEPLOYMENT){cloudReady=false;setSyncStatus('Vorschau – isolierter lokaler Testbestand',false);return}
+ if(!workspaceId()){cloudReady=false;setSyncStatus('Kein bestätigter Arbeitsbereich – Daten bleiben lokal',false);return}
+ if(syncInFlight){if(force)syncAgain=true;return}
+ clearTimeout(cloudRetryTimer);cloudRetryTimer=null;
+ if(resetRetries)retryAttempts=0;
+ if(!navigator.onLine){cloudReady=false;setSyncStatus('Offline – lokal gespeichert',false);return}
+ syncInFlight=true;
+ let retry=false;
+ try{
+   if(pendingYears().length||!cloudReady)setSyncStatus('Übertragung läuft …',false);
+   for(const year of new Set([Number(s.year),...pendingYears()]))await syncYear(year,requestedSyncRetries.delete(year));
+   cloudReady=true;retryAttempts=0;
+   const hasConflict=pendingYears().some(year=>readYearRecord(year).conflict);
+   setSyncStatus(hasConflict?'Konflikt – Klärung erforderlich':pendingYears().length?'Lokal gespeichert':'Synchronisiert',!pendingYears().length);
+ }catch(e){
+   cloudReady=false;
+   // Quota/access errors require a new user/network event, not an endless loop.
+   const storageFull=e.name==='QuotaExceededError';
+   retry=!storageFull&&navigator.onLine&&(!e.status||e.status===408||e.status>=500)&&retryAttempts<RETRY_DELAYS.length&&hasRetryableWork();
+   setSyncStatus(storageFull?'Lokaler Speicher voll – Sicherung prüfen':!navigator.onLine?'Offline – lokal gespeichert':e.deviceAuth?e.message:retry?'Sync-Fehler – erneuter Versuch geplant':'Sync pausiert – bei Bedarf erneut abgleichen',false);
+ }finally{
+   syncInFlight=false;
+   const again=syncAgain;syncAgain=false;
+   if(retry)cloudRetryTimer=setTimeout(()=>initCloud(),RETRY_DELAYS[retryAttempts++]);
+   else if(again&&cloudReady&&navigator.onLine&&hasRetryableWork())queueCloudSave();
+ }
+}
+addEventListener('online',()=>initCloud(false,true));
+addEventListener('focus',()=>{if(!cloudRetryTimer)initCloud()});
+document.addEventListener?.('visibilitychange',()=>{if(document.visibilityState==='visible'&&!cloudRetryTimer)initCloud()});
+addEventListener('offline',()=>{clearTimeout(cloudRetryTimer);cloudRetryTimer=null;clearTimeout(cloudTimer);cloudTimer=null;cloudReady=false;setSyncStatus('Offline – lokal gespeichert',false)});
+function archivedYear(year){
+ try{
+   const raw=readYearRecord(year)?.state||JSON.parse(localStorage.getItem(YEAR_KEY_PREFIX+year)||'null');
+   return raw?normalizeState(raw,year):null;
+ }catch(e){return null}
+}
+function freshYear(year){
+ const x=normalizeState(null,year);
+ x.family1=s.family1;x.family2=s.family2;x.powerPrice=s.powerPrice;
+ x.salePrices=deep(s.salePrices);
+ return x;
+}
+function availableYears(){
+ const years=new Set([Number(s.year)]);
+ for(let i=0;i<localStorage.length;i++){
+   const k=localStorage.key(i);
+   for(const prefix of [YEAR_KEY_PREFIX,PENDING_YEAR_PREFIX])if(k&&k.startsWith(prefix)){const y=Number(k.slice(prefix.length));if(y)years.add(y)}
+ }
+ years.add(Number(s.year)-1);years.add(Number(s.year)+1);
+ return [...years].filter(y=>y>=2020&&y<=2100).sort((a,b)=>b-a);
+}
+function switchYear(year){
+ year=Number(year); if(year===Number(s.year))return;
+ if(globalThis.beforeFormNavigation&&!beforeFormNavigation()){
+   $('activeYearSelect').value=String(s.year);return;
+ }
+ save();
+ const existing=archivedYear(year);
+ const next=existing||freshYear(year);
+ writeLocal(next,undefined,existing&&!readYearRecord(year)?{cloudImportPending:true}:{});
+ localStorage.setItem(ACTIVE_YEAR_KEY,String(year));
+ s=next;
+ saleDraft={cookie:0,horn:0,mixed:0};
+ pendingReceiptPhoto=null;
+ compareYear=year-1;
+ lastSavedSnapshot=deep(s);
+ renderYearSelectors();render();
+ if(IS_PRODUCTION_DEPLOYMENT)initCloud(true);
+}
+
+const $=id=>document.getElementById(id);
+const eur=v=>n(v).toLocaleString('de-DE',{style:'currency',currency:'EUR'});
+const elapsed=d=>d.elapsed+(d.running&&d.startAt?Date.now()-d.startAt:0);
+function stop(d){if(d.running){d.elapsed+=Date.now()-d.startAt;d.running=false;d.startAt=null}}
+function fmt(ms){let z=Math.floor(ms/1000),h=Math.floor(z/3600),m=Math.floor((z%3600)/60),q=z%60;return [h,m,q].map(x=>String(x).padStart(2,'0')).join(':')}
+function kwh(d,type){const w=type==='iron'?d.count*d.wattsEach:d.watts;return w/1000*(elapsed(d)/3600000)}
+const powerCost=(d,type)=>kwh(d,type)*s.powerPrice;
+const isLegacyPurchase=item=>Boolean(item?.done&&!item?.purchaseEntryId&&item?.pendingPurchase!==true);
+const itemCost=x=>Math.max(0,Math.round(n(x.qty)))*n(x.unitPrice!==undefined?x.unitPrice:(n(x.qty)>0?n(x.cost)/n(x.qty):0));
+const moneyCents=v=>Math.sign(n(v))*Math.round((Math.abs(n(v))+1e-10)*100);
+const isSettlement=e=>e?.kind==='settlement'&&(e.settlementFrom==='family1'||e.settlementFrom==='family2');
+function purchaseLedger(state){
+ const costs={family1:0,family2:0,neutral:0,'legacy-unassigned':0}, transfers={family1:0,family2:0};
+ for(const e of state.purchaseEntries||[]){
+   const cents=moneyCents(e.total);
+   if(isSettlement(e)){
+     const from=e.settlementFrom,to=from==='family1'?'family2':'family1';
+     transfers[from]+=cents;transfers[to]-=cents;
+   }else costs[purchasePartyKey(e,state)]+=cents;
+ }
+ for(const e of (state.shopping||[]).filter(isLegacyPurchase))costs[purchasePartyKey(e,state)]+=moneyCents(itemCost(e));
+ return {costs,transfers,purchaseCents:Object.values(costs).reduce((x,y)=>x+y,0)};
+}
+const shopTotalFor=state=>purchaseLedger(state).purchaseCents/100;
+const shopTotal=()=>shopTotalFor(s);
+function purchasePartyKey(entry,state=s){
+ if(entry?.buyerKey==='family1'||entry?.buyerKey==='family2'||entry?.buyerKey==='neutral')return entry.buyerKey;
+ if(entry?.buyer===state.family1)return 'family1';
+ if(entry?.buyer===state.family2)return 'family2';
+ if(entry?.buyer==='Gemeinsam / Neutral'||entry?.buyer==='Neutral')return 'neutral';
+ return 'legacy-unassigned';
+}
+function purchasePartyLabel(entry,state=s){
+ const key=purchasePartyKey(entry,state);
+ return key==='family1'?state.family1:key==='family2'?state.family2:key==='neutral'?'Gemeinsam / Neutral':entry?.buyer||'Nicht zugeordnet';
+}
+function neutralExpenses(state=s){return purchaseLedger(state).costs.neutral/100}
+function saleTotals(state=s){
+ const entries=state.saleEntries||[];
+ return entries.reduce((a,e)=>{
+  a.cookie+=n(e.cookieQty);a.horn+=n(e.hornQty);a.mixed+=n(e.mixedQty);
+  a.cookieRev+=moneyCents(n(e.cookieQty)*n(e.cookiePrice));
+  a.hornRev+=moneyCents(n(e.hornQty)*n(e.hornPrice));
+  a.mixedRev+=moneyCents(n(e.mixedQty)*n(e.mixedPrice));
+  return a;
+ },{cookie:0,horn:0,mixed:0,cookieRev:0,hornRev:0,mixedRev:0});
+}
+const cookieRevenue=()=>saleTotals().cookieRev/100;
+const hornRevenue=()=>saleTotals().hornRev/100;
+const mixedRevenue=()=>saleTotals().mixedRev/100;
+const revenue=()=>{const x=saleTotals();return (x.cookieRev+x.hornRev+x.mixedRev)/100};
+
+function logMinutes(log){
+ if(n(log.durationMs)>0)return n(log.durationMs)/60000;
+ if(!log.start||!log.end)return 0;
+ const [sh,sm]=log.start.split(':').map(Number),[eh,em]=log.end.split(':').map(Number);
+ let mins=(eh*60+em)-(sh*60+sm); if(mins<0)mins+=1440; return mins;
+}
+function deviceWatts(device,state=s,ironCount){
+ if(device==='iron')return (n(ironCount)||n(state.iron?.count)||1)*(n(state.iron?.wattsEach)||800);
+ if(device==='machine')return n(state.machine?.watts)||1000;
+ if(device==='stove')return n(state.stove?.watts)||1400;
+ return n(state.oven?.watts)||3000;
+}
+function energyLogKwh(log,state=s){
+ if(log.kwh!==undefined&&Number.isFinite(Number(log.kwh)))return Math.max(0,Number(log.kwh));
+ const mins=logMinutes(log);
+ const watts=n(log.watts)||deviceWatts(log.device,state,log.ironCount);
+ return watts/1000*(mins/60);
+}
+function energyLogCost(log,state=s){
+ if(log.cost!==undefined&&Number.isFinite(Number(log.cost)))return Math.max(0,Number(log.cost));
+ return energyLogKwh(log,state)*(log.powerPrice!==undefined?n(log.powerPrice):n(state.powerPrice));
+}
+function energyLogsCost(){return (s.energyLogs||[]).reduce((a,l)=>a+energyLogCost(l),0)}
+
+function flexibleRunningEnergyCost(state=s){
+ return (state.energyConfig?.devices||[]).reduce((sum,d)=>{
+   if(!d.running||!d.startAt)return sum;
+   const watts=n(d.runWatts)||n(d.watts)*(d.type==='Hörncheneisen'?(n(d.runIronCount)||n(d.ironCount)||1):1);
+   const price=d.runPowerPrice!==undefined?n(d.runPowerPrice):n(state.energyConfig?.prices?.[d.runFamily||d.family])||n(state.powerPrice);
+   return sum+(watts/1000)*(Math.max(0,Date.now()-d.startAt)/3600000)*price;
+ },0);
+}
+function accountingFor(state=s){
+ const ledger=purchaseLedger(state), sales=saleTotals(state);
+ const energy={family1:0,family2:0,unassigned:0};
+ for(const entry of state.energyLogs||[]){
+   const family=entry.family===state.family1?'family1':entry.family===state.family2?'family2':'unassigned';
+   energy[family]+=moneyCents(energyLogCost(entry,state));
+ }
+ const energyCents=Object.values(energy).reduce((x,y)=>x+y,0),revenueCents=sales.cookieRev+sales.hornRev+sales.mixedRev;
+ const profitCents=revenueCents-ledger.purchaseCents-energyCents;
+ // The indivisible cent is assigned consistently to family2, also for losses.
+ const share1=Math.trunc(profitCents/2),share2=profitCents-share1;
+ const expense1=ledger.costs.family1+energy.family1,expense2=ledger.costs.family2+energy.family2;
+ return {...ledger,sales,energy,energyCents,revenueCents,profitCents,share1,share2,expense1,expense2,
+   balance1:share1+expense1+ledger.transfers.family1,balance2:share2+expense2+ledger.transfers.family2};
+}
+const totalEnergy=()=>accountingFor().energyCents/100;
+const profit=()=>accountingFor().profitCents/100;
+
+function shopHTML(x,i){
+ const qty=Math.max(0,Math.round(n(x.qty)));
+ const price=n(x.unitPrice!==undefined?x.unitPrice:(qty>0?n(x.cost)/qty:0));
+ return `<div class="shopitem ${x.done?'done':''}" data-shop-id="${esc(x.id||'')}">
+  <input class="checkbox" type="checkbox" data-action="done" data-i="${i}" ${x.done?'checked':''}>
+  <input class="shopname" data-action="name" data-i="${i}" value="${esc(x.name)}">
+  <div class="stepper"><button class="secondary" data-action="minus" data-i="${i}" type="button">−</button><div class="count">${qty}</div><button class="secondary" data-action="plus" data-i="${i}" type="button">+</button></div>
+  <input class="cost" type="number" step=".01" data-action="unitPrice" data-i="${i}" value="${price||''}" placeholder="Preis/Stück €">
+  <button class="danger del" data-action="del" data-i="${i}" type="button">×</button>
+ </div>`;
+}
+function esc(t){return String(t).replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[m]))}
+function renderShop(){
+ const html=s.shopping.map(shopHTML).join('');
+ if($('homeShopList'))$('homeShopList').innerHTML=html;$('fullShopList').innerHTML=html;
+ const done=s.shopping.filter(isLegacyPurchase).length,open=s.shopping.length-done;
+ if($('needCount'))$('needCount').textContent=open+' offen';
+

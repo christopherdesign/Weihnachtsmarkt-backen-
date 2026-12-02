@@ -581,8 +581,9 @@ async function initCloud(force=false,resetRetries=false){
  }catch(e){
    cloudReady=false;
    // Quota/access errors require a new user/network event, not an endless loop.
-   retry=navigator.onLine&&(!e.status||e.status===408||e.status>=500)&&retryAttempts<RETRY_DELAYS.length&&hasRetryableWork();
-   setSyncStatus(!navigator.onLine?'Offline – lokal gespeichert':e.deviceAuth?e.message:retry?'Sync-Fehler – erneuter Versuch geplant':'Sync pausiert – bei Bedarf erneut abgleichen',false);
+   const storageFull=e.name==='QuotaExceededError';
+   retry=!storageFull&&navigator.onLine&&(!e.status||e.status===408||e.status>=500)&&retryAttempts<RETRY_DELAYS.length&&hasRetryableWork();
+   setSyncStatus(storageFull?'Lokaler Speicher voll – Sicherung prüfen':!navigator.onLine?'Offline – lokal gespeichert':e.deviceAuth?e.message:retry?'Sync-Fehler – erneuter Versuch geplant':'Sync pausiert – bei Bedarf erneut abgleichen',false);
  }finally{
    syncInFlight=false;
    const again=syncAgain;syncAgain=false;
