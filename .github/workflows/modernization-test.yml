@@ -1,0 +1,27 @@
+name: V10.6.0 isolated modernization verification
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.head_ref == 'work/1060-modernization'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Run isolated logic, database, asset and browser checks
+        run: |
+          set -eu
+          deps="$(mktemp -d)"
+          trap 'rm -rf "$deps"' EXIT
+          npm install --prefix "$deps" --no-save --ignore-scripts --no-audit --no-fund @electric-sql/pglite@0.5.17 fake-indexeddb@6.2.4 playwright-core@1.61.1
+          export NODE_PATH="$deps/node_modules"
+          node --test tests/offline-journal.test.js tests/reservations.test.js tests/modernization.test.cjs tests/stock-guard.pg.cjs tests/auth-device-registry.pg.cjs tests/delta-upload.pg.cjs tests/target-cutover.pg.cjs
+          node android-app/scripts/prepare-mobile-release.mjs 10.6.0
+          bash -n android-app/direct-build/build-apk.sh
+          node "$deps/node_modules/playwright-core/cli.js" install chromium --only-shell
+          node --test tests/modernization-ui.cjs tests/modernization-offline.cjs
