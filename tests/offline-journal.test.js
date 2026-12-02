@@ -434,3 +434,50 @@ test('audit: a year import cannot silently move bookings to the active year or i
  assert.throws(()=>p("validateYearImport({format:'wm-device-diagnostics-v1',year:2026,purchaseEntries:[]},2026)"),/mehrere Jahre/);
  assert.equal(p("s.year"),2026);
 });
+
+test('Delta 1: non-authoritative cache, delta pull/push, restart, gaps and old-client access',async()=>{
+ const delta=require('../delta-plan.js');
+ const w='00000000-0000-4000-8000-000000000001',user='10000000-0000-4000-8000-000000000001';
+ const r1='2026-12-01T10:00:00.000001+00:00',r2='2026-12-01T10:00:00.000002+00:00',r3='2026-12-01T10:00:00.000003+00:00',r4='2026-12-01T10:00:00.000004+00:00';
+ const initial={...backup,production:{cookie:2,horn:0,mixed:0},saleEntries:[],reservations:[],purchaseEntries:[{...backup.purchaseEntries[0],receiptPhoto:'A'.repeat(2430000),_updatedAt:r1}]};
+ let remote=structuredClone(initial),stamp=r1,steps=[],log=[],gap=false,cache=null;
+ const store=new Map([['wm_backen_workspace_id',w],['wm_backen_active_year',String(year)],['wm_backen_journal_v1_'+year,JSON.stringify({state:initial,pending:[],cloudWorkspaceId:w,cloudRevision:r1})]]);
+ const baseline={read:async()=>cache,remember:async(_w,_u,_y,row)=>{cache={revision:row.updated_at,data:structuredClone(row.data)}}};
+ function change(data,to){steps.push({from:stamp,to,patch:delta.plan(remote,data,stamp).payload});remote=structuredClone(data);stamp=to}
+ const net=async(url,{method='GET',body}={})=>{
+   const u=new URL(url),select=u.searchParams.get('select');log.push([method,u.pathname,select,(body||'').length]);
+   let result;
+   if(u.pathname.endsWith('/wm_get_year_delta_v1')){
+     const {p_base}=JSON.parse(body);
+     result=gap?{mode:'full_required'}:{mode:'delta',updated_at:stamp,steps:steps.filter(x=>delta.revision(x.from)>=delta.revision(p_base))};
+   }else if(u.pathname.endsWith('/wm_apply_year_delta_v1')){
+     const {p_base,p_delta}=JSON.parse(body);assert.equal(p_base,stamp);change(delta.apply(remote,p_delta,stamp),r3);result=[{updated_at:stamp}];
+   }else if(select==='updated_at')result=[{updated_at:stamp}];
+   else if(select==='data,updated_at')result=[{data:remote,updated_at:stamp}];
+   else throw Error('unexpected '+u.pathname+' '+select);
+   return {ok:true,text:async()=>JSON.stringify(result)};
+ };
+ const create=()=>{
+   const p=phone(store,net,{WMDelta:delta,WMCloudBaseline:{create:()=>baseline}});
+   p(`wmApprovedWorkspace=workspaceId();wmDeltaFeatures={workspace:workspaceId(),user:'${user}',enabled:true}`);return p;
+ };
+ const read=()=>JSON.parse(store.get('wm_backen_journal_v1_'+year));
+ const p=create();
+ change({...remote,purchaseEntries:[{...remote.purchaseEntries[0],total:7,_updatedAt:r2}]},r2);
+ await p(`syncYear(${year})`);
+ assert.equal(cache.revision,r2);assert.equal(read().state.purchaseEntries[0].total,7);
+ assert.ok(log.some(x=>x[2]==='data,updated_at'));
+ log=[];add(p,'local-new');assert.equal(read().pending.length,1);
+ await p(`syncYear(${year})`);
+ assert.equal(read().pending.length,0);assert.equal(read().cloudRevision,r3);assert.equal(cache.revision,r2);
+ assert.ok(log.some(x=>x[1].endsWith('/wm_apply_year_delta_v1')&&x[3]<10000));assert.ok(!log.some(x=>x[2]==='data,updated_at'));
+ log=[];const reopened=create();await reopened(`syncYear(${year})`);assert.deepEqual(log.map(x=>x[2]),['updated_at']);
+ change({...remote,purchaseEntries:[...remote.purchaseEntries,{id:'remote-new',total:5,_updatedAt:r4}]},r4);
+ log=[];await reopened(`syncYear(${year})`);
+ assert.ok(read().state.purchaseEntries.some(e=>e.id==='local-new'));assert.ok(read().state.purchaseEntries.some(e=>e.id==='remote-new'));
+ assert.equal(read().state.purchaseEntries.find(e=>e.id==='existing').receiptPhoto.length,2430000);
+ assert.ok(!log.some(x=>x[2]==='data,updated_at'));
+ gap=true;const r5='2026-12-01T10:00:00.000005+00:00';change({...remote,note:'gap'},r5);log=[];
+ await reopened(`syncYear(${year})`);assert.equal(log.filter(x=>x[2]==='data,updated_at').length,1);assert.equal(read().pending.length,0);
+ assert.equal(reopened('reservationsWritable()'),false);
+});
