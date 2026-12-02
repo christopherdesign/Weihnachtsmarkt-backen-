@@ -511,15 +511,22 @@ function mergeStates(localRaw,cloudRaw,year,cloudStamp){
  delete merged._sync.lastLocalChange;
  return normalizeState(merged,year,merged._sync.migratedAt);
 }
+function validCloudBase(year,stored){
+ if(!globalThis.WMJournalBridge||!globalThis.WMDelta||!featureEnabled('delta_upload')||stored?.cloudWorkspaceId!==workspaceId()||stored.cloudBase?.data?.year!==year)return false;
+ try{return WMDelta.revision(stored.cloudBase.revision)<=WMDelta.revision(stored.cloudRevision)}catch(_error){return false}
+}
 async function getCloudRow(year,stored,visibleStamp){
  // The baseline is the acknowledged raw server snapshot, not the local
  // normalized/merged state. A missing or malformed chain falls back once.
- if(globalThis.WMJournalBridge&&globalThis.WMDelta&&featureEnabled('delta_upload')&&stored?.cloudWorkspaceId===workspaceId()
-   &&stored.cloudBase?.data?.year===year&&stored.cloudBase.revision===stored.cloudRevision){
+ if(validCloudBase(year,stored)){
    const base=stored.cloudBase;
    try{
      const response=await cloudRequest('rpc/wm_get_year_delta_v1',{method:'POST',body:JSON.stringify({p_workspace:workspaceId(),p_year:year,p_base:base.revision}),requireMember:true});
-     if(response?.mode==='delta')return WMDelta.applyChain(base.data,base.revision,response);
+     if(response?.mode==='delta'){
+       const row=WMDelta.applyChain(base.data,base.revision,response);
+       if(WMDelta.revision(row.updated_at)<WMDelta.revision(visibleStamp)||WMDelta.revision(row.updated_at)<WMDelta.revision(stored.cloudRevision))throw Error('WM_DELTA_STALE');
+       return row;
+     }
    }catch(error){
      // Auth, transport and quota failures must not trigger extra requests.
      if(error.status||error.deviceAuth){if(error.status!==404)throw error}
@@ -605,7 +612,7 @@ async function syncYear(year,retryConflict=false){
    const operations=pending.map(id=>stored?.details?.[id]?.operation).filter(Boolean);
    const visibleStamp=await getCloudStamp(year);
    const cachedRevision=cloudStamps.get(year)??(stored?.cloudWorkspaceId===workspaceId()?stored.cloudRevision:undefined);
-   if(!pending.length&&cachedRevision!==undefined&&cachedRevision===visibleStamp&&(!globalThis.WMJournalBridge||!featureEnabled('delta_upload')||stored?.cloudBase?.revision===visibleStamp||!visibleStamp))return;
+   if(!pending.length&&cachedRevision!==undefined&&cachedRevision===visibleStamp&&(!globalThis.WMJournalBridge||!featureEnabled('delta_upload')||validCloudBase(year,stored)||!visibleStamp))return;
    const row=visibleStamp?await getCloudRow(year,stored,visibleStamp):null;
    if(visibleStamp&&!row)throw new Error('Cloud-Jahr beim Lesen verschwunden');
    if(!row&&stored?.cloudRevision)throw new Error('Bestätigtes Cloud-Jahr fehlt; lokaler Stand bleibt unverändert');
@@ -624,7 +631,7 @@ async function syncYear(year,retryConflict=false){
      await holdSyncConflict(year,'WM_STOCK_STALE_RESERVATION',[error.reservationOperation],error.message);
      return 'conflict';
    }
-   let acknowledged=row?.updated_at||'',uploaded=false;
+   let acknowledged=row?.updated_at||'';
    // Preserve one-time V10.5.5 import; do not push normalized/read-only data back.
    const mayUpload=pending.length>0||((!stored||stored.cloudImportPending===true)&&local&&!isPristineLocalState(local));
    if(mayUpload&&(!remote||!same(merged,remote))){
@@ -649,7 +656,7 @@ async function syncYear(year,retryConflict=false){
        throw error;
      }
      if(!saved?.[0]?.updated_at)continue;
-     acknowledged=saved[0].updated_at;uploaded=true;
+     acknowledged=saved[0].updated_at;
    }
    await awaitJournalIdle();
    const latest=readYearRecord(year);
@@ -676,9 +683,9 @@ async function syncYear(year,retryConflict=false){
      }
    }
    if(concurrent&&latest.state._sync?.lastLocalChange)next._sync.lastLocalChange=latest.state._sync.lastLocalChange;
-   // Only retain an exact server-read baseline. A write acknowledgement has
-   // a revision but is not a proof of the final raw JSON after server triggers.
-   const cloudBase=globalThis.WMJournalBridge&&featureEnabled('delta_upload')&&row&&!uploaded?{revision:acknowledged,data:row.data}:null;
+   // Keep the exact server-read baseline even when a newer upload is confirmed.
+   // The next pull includes our own intervening server-generated patches.
+   const cloudBase=globalThis.WMJournalBridge&&featureEnabled('delta_upload')&&row?{revision:row.updated_at,data:row.data}:null;
    await writeLocal(next,remaining,{conflict,cloudRevision:acknowledged,cloudWorkspaceId:workspaceId(),cloudBase,cloudImportPending:false,details:Object.fromEntries(remaining.filter(id=>latest?.details?.[id]).map(id=>[id,latest.details[id]]))});
    if(acknowledged&&!remaining.length)updateDeviceDiagnostics({lastConfirmedAt:nowIso(),confirmedYear:year,confirmedCloudRevision:acknowledged},true);
    if(Number(s.year)===year){s=next;lastSavedSnapshot=deep(s);requestBackgroundRender()}
