@@ -101,22 +101,22 @@ create trigger wm_capture_delta_history after update on public.app_state for eac
 -- use a strictly increasing revision even for legacy or equal-clock writes.
 -- The old client still receives the committed server revision.
 create function wm_delta_private.advance_revision() returns trigger
-language plpgsql security definer set search_path=pg_catalog as $
+language plpgsql security definer set search_path=pg_catalog as $$
 begin
  if exists(select 1 from public.wm_workspace_features f where f.workspace_id=new.workspace_id and f.delta_upload) then
    new.updated_at:=greatest(clock_timestamp(),old.updated_at+interval '1 microsecond');
  end if;
  return new;
-end $;
+end $$;
 revoke all on function wm_delta_private.advance_revision() from public,anon,authenticated;
 create trigger wm_delta_monotonic_revision before update on public.app_state for each row execute function wm_delta_private.advance_revision();
 -- A deleted/re-created year must never inherit an earlier delta chain.
 create function wm_delta_private.clear_deleted_history() returns trigger
-language plpgsql security definer set search_path=pg_catalog as $
+language plpgsql security definer set search_path=pg_catalog as $$
 begin
  delete from wm_delta_private.year_changes where workspace_id=old.workspace_id and year=old.year;
  return old;
-end $;
+end $$;
 revoke all on function wm_delta_private.clear_deleted_history() from public,anon,authenticated;
 create trigger wm_delta_clear_deleted_history after delete on public.app_state for each row execute function wm_delta_private.clear_deleted_history();
 -- STABLE gives one consistent database snapshot for current revision and history.
