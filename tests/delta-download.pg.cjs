@@ -27,7 +27,7 @@ test('AP4 delta download: server-generated exact history, no repeated photo, sta
   for(const w of [workspace,other])await db.query('insert into public.app_state values($1,2026,$2,$3)',[w,base,r1]);
   const asUser=async uid=>{await db.exec('reset role;set role authenticated');await db.query("select set_config('request.jwt.claim.sub',$1,false)",[uid]);await db.query("select set_config('wm.test_workspace',$1,false)",[workspace])};
   const readDelta=async(stamp,w=workspace)=>(await db.query('select public.wm_get_year_delta_v1($1,2026,$2) as result',[w,stamp])).rows[0].result;
-  const upload=async(before,after,stamp)=>(await db.query("select updated_at::text as stamp from public.wm_apply_year_delta_v1($1,2026,$2,$3)",[workspace,stamp,plan(before,after,stamp.replace(' ','T').replace(/\\+00$/,'+00:00')).payload])).rows[0].stamp.replace(' ','T').replace(/\\+00$/,'+00:00');
+  const upload=async(before,after,stamp)=>(await db.query("select updated_at::text as stamp from public.wm_apply_year_delta_v1($1,2026,$2,$3)",[workspace,stamp,plan(before,after,stamp.replace(' ','T').replace(/\+00$/,'+00:00')).payload])).rows[0].stamp.replace(' ','T').replace(/\+00$/,'+00:00');
   await asUser(member);assert.equal((await readDelta(r1)).mode,'full_required');
   await db.exec('reset role');await db.query('insert into public.wm_workspace_features values($1,true,true)',[workspace]);
   await asUser(member);
