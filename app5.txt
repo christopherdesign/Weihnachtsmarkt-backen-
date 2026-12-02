@@ -4,7 +4,7 @@
  const oldRender=render;
  if(!s.energyConfig){
    s.energyConfig={
-     prices:{[s.family1]:n(s.powerPrice)||.25,[s.family2]:n(s.powerPrice)||.25},
+     prices:{[s.family1]:rateOr(s.powerPrice),[s.family2]:rateOr(s.powerPrice)},
      devices:[
        {id:'dev-roemer-oven',family:s.family1,type:'Backofen',name:'NEFF Backofen',watts:n(s.oven?.watts)||3000,running:false,startAt:null},
        {id:'dev-roemer-iron',family:s.family1,type:'Hörncheneisen',name:'Cloer Hörncheneisen',watts:n(s.iron?.wattsEach)||800,running:false,startAt:null},
@@ -40,7 +40,7 @@
  globalThis.resetManualEnergyDraft=()=>{resetDraft=true};
  const initialCfg=cfg();
  if(!initialCfg.devices.some(d=>d.id==='dev-roemer-stove-1400'))initialCfg.devices.push({id:'dev-roemer-stove-1400',family:s.family1,type:'Herd',name:'Herd 1.400 W',watts:1400,running:false,startAt:null});
- function famPrice(f){return n(cfg().prices[f])||n(s.powerPrice)||.25}
+ function famPrice(f){return rateOr(cfg().prices[f],s.powerPrice)}
  function icon(t){return t==='Backofen'?'🔥':t==='Hörncheneisen'?'🧇':t==='Küchenmaschine'?'🥣':t==='Herd'?'🍳':'⚡'}
  function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
  function ironCount(d,value){return Math.min(12,Math.max(1,Math.round(n(value??d.ironCount??s.iron?.count)||1)))}
@@ -132,8 +132,8 @@
    const configuredDevices=visibleEnergyDevices(c.devices,false);
    const extraRunningCloer=c.devices.filter(d=>isRuscheCloer(d)&&d.running).length>1;
    c.devices.forEach(d=>{if(d.type==='Hörncheneisen')d.ironCount=ironCount(d)});
-   if(!Object.hasOwn(c.prices,s.family1))c.prices[s.family1]=n(s.powerPrice)||.25;
-   if(!Object.hasOwn(c.prices,s.family2))c.prices[s.family2]=n(s.powerPrice)||.25;
+   if(!Object.hasOwn(c.prices,s.family1))c.prices[s.family1]=rateOr(s.powerPrice);
+   if(!Object.hasOwn(c.prices,s.family2))c.prices[s.family2]=rateOr(s.powerPrice);
    $('familyPowerPrices').innerHTML='<div class="row">'+[s.family1,s.family2].map(f=>'<div class="c6 sm12"><label>Strompreis '+esc(f)+' (€/kWh)</label><input type="number" step=".001" min="0" data-pricefam="'+esc(f)+'" value="'+famPrice(f)+'"></div>').join('')+'</div>';
    $('newDeviceFamily').innerHTML=[s.family1,s.family2].map(f=>'<option>'+esc(f)+'</option>').join('');
    $('deviceAdminList').innerHTML=configuredDevices.length?configuredDevices.map(d=>'<div class="shopitem"><div class="row"><div class="c3 sm12"><label>Familie</label><select data-devid="'+d.id+'" data-field="family">'+[s.family1,s.family2].map(f=>'<option '+(d.family===f?'selected':'')+'>'+esc(f)+'</option>').join('')+'</select></div><div class="c3 sm12"><label>Gerätetyp</label><select data-devid="'+d.id+'" data-field="type">'+['Backofen','Hörncheneisen','Küchenmaschine','Herd','Sonstiges'].map(t=>'<option '+(d.type===t?'selected':'')+'>'+t+'</option>').join('')+'</select></div><div class="c3 sm12"><label>Gerätename</label><input data-devid="'+d.id+'" data-field="name" value="'+esc(d.name)+'"></div><div class="c2 sm12"><label>Watt</label><input type="number" min="1" data-devid="'+d.id+'" data-field="watts" value="'+n(d.watts)+'"></div><div class="c1 sm12"><label>&nbsp;</label><button class="danger compact" data-deldev="'+d.id+'">×</button></div></div></div>').join(''):'<div class="muted">Noch keine Geräte hinterlegt.</div>';

@@ -365,6 +365,37 @@ let wmDeviceAuth;
 function deviceAuth(){
  return wmDeviceAuth||(wmDeviceAuth=createDeviceAuth({storage:localStorage,request:(...args)=>fetch(...args),base:SUPABASE_URL,key:SUPABASE_KEY}));
 }
+// Minimal event-driven device reports, only via a verified authenticated session.
+function createDeviceReporter({authorize,request,now=()=>Date.now()}){
+ let last='',inflight=null;
+ async function report(workspace,device,fields){
+   if(inflight)return inflight;
+   const body={
+     display_name:String(fields.display_name||'').slice(0,80),
+     family_key:['family1','family2'].includes(fields.family_key)?fields.family_key:'',
+     app_version:String(fields.app_version||'').slice(0,32),
+     confirmed_sync_at:fields.confirmed_sync_at||null,
+     pending_count:Math.max(0,Math.trunc(Number(fields.pending_count)||0)),
+     conflict_count:Math.max(0,Math.trunc(Number(fields.conflict_count)||0))
+   };
+   const fingerprint=JSON.stringify([workspace,device,body]);
+   if(last===fingerprint)return false;
+   inflight=(async()=>{
+     const session=await authorize(workspace);
+     if(!session?.accessToken||!session?.userId)throw Error('WM_DEVICE_NOT_APPROVED');
+     const filter='workspace_id=eq.'+encodeURIComponent(workspace)+'&device_id=eq.'+encodeURIComponent(device);
+     const rows=await request('wm_device_status?select=device_id,user_id&'+filter,{},session);
+     if(!Array.isArray(rows)||rows.length>1)throw Error('WM_DEVICE_REPORT_INVALID');
+     if(rows.length){
+       if(rows[0].user_id!==session.userId)throw Error('WM_DEVICE_REPORT_OWNER');
+       await request('wm_device_status?'+filter,{method:'PATCH',body,headers:{Prefer:'return=minimal'}},session);
+     }else await request('wm_device_status',{method:'POST',body:{...body,workspace_id:workspace,device_id:device,user_id:session.userId},headers:{Prefer:'return=minimal'}},session);
+     last=fingerprint;return true;
+   })().finally(()=>{inflight=null});
+   return inflight;
+ }
+ return {report};
+}
 async function cloudRequest(path,options={}){
  const workspace=workspaceId();
  if(!workspace){const error=new Error('Kein bestätigter Arbeitsbereich');error.status=403;throw error}
@@ -381,6 +412,25 @@ async function cloudRequest(path,options={}){
  if(!r.ok){const detail=await r.text();const error=new Error('Cloud '+r.status);error.status=r.status;error.detail=detail;throw error}
  const body=await r.text();const data=body?JSON.parse(body):null;
  updateDeviceDiagnostics({lastContactAt:nowIso()});return data;
+}
+let wmReporter;
+async function deviceStatusRequest(path,options,session){
+ const r=await fetch(SUPABASE_URL+'/rest/v1/'+path,{
+   method:options.method||'GET',cache:'no-store',signal:AbortSignal.timeout(10000),
+   headers:{apikey:SUPABASE_KEY,Authorization:'Bearer '+session.accessToken,'Content-Type':'application/json',...options.headers},
+   ...(options.body===undefined?{}:{body:JSON.stringify(options.body)})
+ });
+ if(!r.ok)throw Error('Gerätebericht HTTP '+r.status);
+ const raw=await r.text();return raw?JSON.parse(raw):null;
+}
+async function publishDeviceReport(){
+ const workspace=workspaceId();
+ if(!globalThis.WMDeviceReportsEnabled||!IS_PRODUCTION_DEPLOYMENT||!navigator.onLine||!workspace||wmApprovedWorkspace!==workspace)return false;
+ const years=availableYears().map(readYearRecord).filter(Boolean);
+ const fields={display_name:deviceDiagnostics.name,family_key:deviceDiagnostics.family,app_version:'10.6.0-dev',
+   confirmed_sync_at:deviceDiagnostics.lastConfirmedAt||null,pending_count:years.reduce((sum,r)=>sum+r.pending.length,0),conflict_count:years.filter(r=>r.conflict).length};
+ wmReporter=wmReporter||createDeviceReporter({authorize:w=>deviceAuth().authorize(w),request:deviceStatusRequest});
+ return wmReporter.report(workspace,deviceId(),fields);
 }
 function newerStamp(a,b){return String(a||'')>=String(b||'')?a:b}
 const productionKinds=['cookie','horn','mixed'];
@@ -616,6 +666,8 @@ async function initCloud(force=false,resetRetries=false){
    const again=syncAgain;syncAgain=false;
    if(retry)cloudRetryTimer=setTimeout(()=>initCloud(),RETRY_DELAYS[retryAttempts++]);
    else if(again&&cloudReady&&navigator.onLine&&hasRetryableWork())queueCloudSave();
+   // Reporting errors must never change the booking acknowledgement.
+   void publishDeviceReport().catch(()=>{});
  }
 }
 addEventListener('online',()=>initCloud(false,true));
@@ -738,11 +790,15 @@ function energyLogCost(log,state=s){
 }
 function energyLogsCost(){return (s.energyLogs||[]).reduce((a,l)=>a+energyLogCost(l),0)}
 
+function rateOr(...values){
+ for(const value of values)if(value!==null&&value!==undefined&&value!==''&&Number.isFinite(Number(value))&&Number(value)>=0)return Number(value);
+ return .25;
+}
 function flexibleRunningEnergyCost(state=s){
  return (state.energyConfig?.devices||[]).reduce((sum,d)=>{
    if(!d.running||!d.startAt)return sum;
    const watts=n(d.runWatts)||n(d.watts)*(d.type==='Hörncheneisen'?(n(d.runIronCount)||n(d.ironCount)||1):1);
-   const price=d.runPowerPrice!==undefined?n(d.runPowerPrice):n(state.energyConfig?.prices?.[d.runFamily||d.family])||n(state.powerPrice);
+   const price=rateOr(d.runPowerPrice,state.energyConfig?.prices?.[d.runFamily||d.family],state.powerPrice);
    return sum+(watts/1000)*(Math.max(0,Date.now()-d.startAt)/3600000)*price;
  },0);
 }
@@ -768,11 +824,11 @@ function shopHTML(x,i){
  const qty=Math.max(0,Math.round(n(x.qty)));
  const price=n(x.unitPrice!==undefined?x.unitPrice:(qty>0?n(x.cost)/qty:0));
  return `<div class="shopitem ${x.done?'done':''}" data-shop-id="${esc(x.id||'')}">
-  <input class="checkbox" type="checkbox" data-action="done" data-i="${i}" ${x.done?'checked':''}>
-  <input class="shopname" data-action="name" data-i="${i}" value="${esc(x.name)}">
-  <div class="stepper"><button class="secondary" data-action="minus" data-i="${i}" type="button">−</button><div class="count">${qty}</div><button class="secondary" data-action="plus" data-i="${i}" type="button">+</button></div>
-  <input class="cost" type="number" step=".01" data-action="unitPrice" data-i="${i}" value="${price||''}" placeholder="Preis/Stück €">
-  <button class="danger del" data-action="del" data-i="${i}" type="button">×</button>
+  <input class="checkbox" type="checkbox" aria-label="${esc(x.name)} als gekauft markieren" data-action="done" data-i="${i}" ${x.done?'checked':''}>
+  <input class="shopname" aria-label="Artikelname" data-action="name" data-i="${i}" value="${esc(x.name)}">
+  <div class="stepper"><button class="secondary" aria-label="${esc(x.name)} Menge verringern" data-action="minus" data-i="${i}" type="button">−</button><div class="count">${qty}</div><button class="secondary" aria-label="${esc(x.name)} Menge erhöhen" data-action="plus" data-i="${i}" type="button">+</button></div>
+  <input class="cost" type="number" inputmode="decimal" aria-label="${esc(x.name)} Preis pro Stück" step=".01" data-action="unitPrice" data-i="${i}" value="${price||''}" placeholder="Preis/Stück €">
+  <button class="danger del" aria-label="${esc(x.name)} entfernen" data-action="del" data-i="${i}" type="button">×</button>
  </div>`;
 }
 function esc(t){return String(t).replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[m]))}

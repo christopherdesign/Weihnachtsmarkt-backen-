@@ -17,3 +17,6 @@ AP7: synthetic tests only, isolated from production. Run existing tests and new 
 AP8: after AP1 browser and physical device acceptance, then integrate/verify AP2–6 sequentially; release gate includes all four devices, cloud/phone backups, rollback, private data isolation, native same-origin offline boot. No unapproved production deployment.
 
 Sources for design: MDN IDBDatabase.transaction / IDBTransaction.complete_event, Supabase row-level-security and anonymous sign-ins documentation.
+
+## Additional development changes
+AP3: candidate-only authenticated device reporting on sync events or explicit device edits; deduplicated and separate from booking status, no periodic polling. Manual device-list retrieval. AP5: explicit zero energy tariff is valid, historical logged values unchanged. AP6: accessible control labels and numeric keyboard hint on shopping rows. These changes are not in the live storage hotfix.

@@ -432,3 +432,43 @@ test('audit: a year import cannot silently move bookings to the active year or i
  assert.throws(()=>p("validateYearImport({format:'wm-device-diagnostics-v1',year:2026,purchaseEntries:[]},2026)"),/mehrere Jahre/);
  assert.equal(p("s.year"),2026);
 });
+
+test('AP3: minimal device report requires authorization, contains no receipt data and deduplicates unchanged events',async()=>{
+ const p=phone(stored());
+ const out=await p(`(async()=>{
+  let authorized=false,rows=[],calls=[];
+  const authorize=async()=>{if(!authorized)throw Error('not approved');return {userId:'synthetic-member',accessToken:'synthetic-token'}};
+  const request=async(path,options,session)=>{
+   calls.push({path,body:options.body,method:options.method||'GET'});
+   if(session.userId!=='synthetic-member')throw Error('auth');
+   if(options.method==='POST')rows=[{user_id:'synthetic-member',device_id:'device'}];
+   return options.method?null:rows;
+  };
+  const rep=createDeviceReporter({authorize,request});
+  const fields={display_name:'Test',family_key:'family1',app_version:'10.6.0-dev',pending_count:1,conflict_count:0,receiptPhoto:'must-never-send',refreshToken:'secret'};
+  let refused=false;try{await rep.report('workspace','device',fields)}catch(e){refused=true}
+  const before=calls.length;authorized=true;
+  await rep.report('workspace','device',fields);
+  await rep.report('workspace','device',fields);
+  await rep.report('workspace','device',{...fields,pending_count:0});
+  return JSON.stringify({refused,before,calls});
+ })()`);
+ const data=JSON.parse(out);
+ assert.equal(data.refused,true);assert.equal(data.before,0);
+ assert.deepEqual(data.calls.map(c=>c.method),['GET','POST','GET','PATCH']);
+ assert.equal(data.calls[3].body.pending_count,0);
+ assert.ok(!JSON.stringify(data).includes('must-never-send'));
+ assert.ok(!JSON.stringify(data).includes('secret'));
+ assert.equal(data.calls[3].body.user_id,undefined);
+});
+test('AP5: historical overnight energy and explicit zero tariff remain stable after changing current settings',()=>{
+ const p=phone(stored());
+ const full=readFileSync(join(__dirname,'../app1.txt'),'utf8');
+ p(full.slice(full.indexOf('const isLegacyPurchase='),full.indexOf('function shopHTML(')));
+ const result=JSON.parse(p(`JSON.stringify((()=>{
+  const past={start:'23:30',end:'00:30',watts:2400,powerPrice:.25};
+  const settings={powerPrice:.6,energyConfig:{prices:{A:0},devices:[{running:true,startAt:Date.now()-3600000,watts:1000,family:'A'}]}};
+  return {minutes:logMinutes(past),kwh:energyLogKwh(past,settings),cost:energyLogCost(past,settings),current:flexibleRunningEnergyCost(settings),rate:rateOr(0,.25)};
+ })())`));
+ assert.deepEqual(result,{minutes:60,kwh:2.4,cost:.6,current:0,rate:0});
+});

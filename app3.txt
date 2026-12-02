@@ -420,8 +420,26 @@ globalThis.renderDeviceDiagnostics=()=>{
 $('deviceDiagName').value=deviceDiagnostics.name||'';
 $('deviceDiagFamily').value=deviceDiagnostics.family||'';
 $('deviceDiagName').addEventListener('input',e=>updateDeviceDiagnostics({name:e.target.value.trim()},true));
-$('deviceDiagFamily').addEventListener('change',e=>updateDeviceDiagnostics({family:e.target.value},true));
+$('deviceDiagFamily').addEventListener('change',e=>{updateDeviceDiagnostics({family:e.target.value},true);void publishDeviceReport().catch(()=>{})});
+$('deviceDiagName').addEventListener('change',()=>{void publishDeviceReport().catch(()=>{})});
 renderDeviceDiagnostics();
+globalThis.WMDeviceReportsEnabled=true;
+$('refreshDeviceReports').onclick=async()=>{
+ const button=$('refreshDeviceReports'),box=$('deviceReports');button.disabled=true;
+ try{
+   const workspace=workspaceId(),session=await deviceAuth().authorize(workspace);
+   const rows=await deviceStatusRequest('wm_device_status?select=display_name,family_key,app_version,confirmed_sync_at,pending_count,conflict_count,last_seen_at&workspace_id=eq.'+encodeURIComponent(workspace),{},session);
+   box.replaceChildren();
+   if(!Array.isArray(rows)||!rows.length){box.textContent='Noch keine bestätigten Geräteberichte.';return}
+   for(const r of rows){
+     const line=document.createElement('p');
+     const family=r.family_key==='family1'?s.family1:r.family_key==='family2'?s.family2:'Nicht zugeordnet';
+     line.textContent=(r.display_name||'Handy')+' · '+family+' · '+r.app_version+' · Abgleich: '+(r.confirmed_sync_at?new Date(r.confirmed_sync_at).toLocaleString('de-DE'):'Noch nicht bestätigt')+' · '+r.pending_count+' ausstehend · '+r.conflict_count+' Konflikte';
+     box.append(line);
+   }
+ }catch(_error){box.textContent='Geräteübersicht nicht verfügbar – Freigabe und Verbindung prüfen.'}
+ finally{button.disabled=false}
+};
 
 function exportDeviceSnapshot(){
  const storage={};
