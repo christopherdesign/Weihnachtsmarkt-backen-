@@ -1,7 +1,7 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const {indexedDB}=require('fake-indexeddb');
-const {open,legacyPlan}=require('../modernization/journal.js');
+const {open,legacyPlan,validateRecovery}=require('../modernization/journal.js');
 const {plan,apply,applyChain}=require('../modernization/delta-plan.js');
 const raw=JSON.stringify({year:2026,purchaseEntries:[{id:'p',receiptPhoto:'A'.repeat(2430000)}]});
 const name=()=> 'wm-test-'+Math.random();
@@ -60,4 +60,30 @@ test('AP4 download: reconstruct exact change chain without overwriting local bas
  assert.throws(()=>applyChain(base,r1,{...chain,steps:chain.steps.slice(1)}),/WM_DELTA_GAP/);
  assert.throws(()=>applyChain(base,r1,{...chain,updated_at:r2}),/WM_DELTA_FINAL/);
  assert.throws(()=>apply(base,{...chain.steps[0].patch,extra:{set:{year:2027},remove:[]}},r1),/WM_DELTA_RESERVED_KEY/);
+});
+
+test('AP2 recovery: restore all years and pending offline records into a fresh store, reject existing target and malformed archives',async()=>{
+ const entries={'wm_backen_year_2026':raw,'wm_backen_journal_v1_2025':JSON.stringify({state:{year:2025,purchaseEntries:[{id:'older',total:7}]},pending:['old-offline'],details:{'old-offline':{at:'2025-11-01'}}})};
+ const original=await open(indexedDB,name());
+ await original.importLegacy(entries);
+ const updated=await original.read(2026);
+ await original.commit(2026,{...updated.record,state:{...updated.record.state,note:'new offline'},pending:['new-offline'],details:{'new-offline':{at:'2026-12-02'}}},updated.revision);
+ const bundle={format:'wm-indexeddb-journal-v2',exportedAt:'2026-12-02T18:00:00Z',years:await original.list(),legacySource:await original.legacySnapshot()};
+ const validated=validateRecovery(bundle);
+ assert.equal(validated.years.length,2);
+ const targetName=name(),target=await open(indexedDB,targetName);
+ assert.deepEqual(await target.restoreEmpty(bundle),{restored:2,pending:2});
+ assert.deepEqual(await target.list(),await original.list());
+ assert.deepEqual(await target.legacySnapshot(),entries);
+ await assert.rejects(target.restoreEmpty(bundle),/WM_RECOVERY_TARGET_NOT_EMPTY/);
+ target.close();const reopened=await open(indexedDB,targetName);
+ assert.deepEqual(await reopened.list(),bundle.years);
+ assert.equal((await reopened.read(2026)).record.state.purchaseEntries[0].receiptPhoto.length,2430000);
+ assert.throws(()=>validateRecovery({...bundle,years:[bundle.years[0],bundle.years[0]]}),/WM_DUPLICATE_RECOVERY_YEAR/);
+ assert.throws(()=>validateRecovery({...bundle,years:bundle.years.slice(1)}),/WM_RECOVERY_YEAR_MISSING/);
+ assert.throws(()=>validateRecovery({...bundle,legacySource:{...entries,wm_device_auth_session_v1:'synthetic-token'}}),/WM_UNEXPECTED_LEGACY_KEY/);
+ const empty=await open(indexedDB,name());
+ assert.throws(()=>empty.restoreEmpty({...bundle,years:[{...bundle.years[0],revision:0}]}),/WM_INVALID_RECOVERY_ROW/);
+ assert.deepEqual(await empty.list(),[]);assert.equal(await empty.legacySnapshot(),null);
+ empty.close();reopened.close();original.close();
 });
