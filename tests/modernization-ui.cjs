@@ -1,0 +1,71 @@
+// All traffic intercepted. No real user data, no production requests.
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {chromium}=require('playwright-core');
+const {readFileSync}=require('node:fs');
+const {join}=require('node:path');
+const root=join(__dirname,'..'),origin='https://wm-modern-test.example';
+const files=new Set(['index.html','app1.txt','app2.txt','app3.txt','app4.txt','app5.txt','reservations-ui.txt','reservations.js','startup-checkpoint.js','style.css']);
+test('AP6: all six sections fit narrow mobile screens; controls and status remain accessible',{timeout:90000},async()=>{
+ const browser=await chromium.launch();
+ try{
+  for(const width of [320,360,390,412,480,650]){
+   const height=780,ctx=await browser.newContext({isMobile:true,hasTouch:true,viewport:{width,height},serviceWorkers:'block'});
+   await ctx.route('**/*',route=>{
+    const u=new URL(route.request().url()),f=u.pathname==='/'?'index.html':u.pathname.slice(1);
+    if(u.origin!==origin||!files.has(f))return route.abort();
+    return route.fulfill({body:readFileSync(join(root,f)),contentType:f.endsWith('.html')?'text/html':f.endsWith('.js')?'application/javascript':f.endsWith('.css')?'text/css':'text/plain'});
+   });
+   const page=await ctx.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
+   await page.goto(origin+'/');await page.locator('#updateSafetyStatus').waitFor({state:'hidden'});
+   const tabs=await page.locator('.tabs [data-page]').evaluateAll(els=>els.map(e=>e.dataset.page));
+   assert.equal(tabs.length,6);
+   for(const name of tabs){
+    await page.locator('.tabs [data-page="'+name+'"]').tap();
+    assert.ok(await page.locator('#'+name+'.active').isVisible(),name+' active');
+    const g=await page.evaluate(()=>{
+     const nav=document.querySelector('.tabs').getBoundingClientRect(),status=document.querySelector('header .sync').getBoundingClientRect();
+     return {w:innerWidth,doc:document.documentElement.scrollWidth,body:document.body.scrollWidth,top:nav.top,bottom:nav.bottom,statusTop:status.top,statusBottom:status.bottom,h:innerHeight};
+    });
+    assert.ok(g.doc<=width+1&&g.body<=width+1,'horizontal overflow '+width+' '+name+' '+JSON.stringify(g));
+    assert.ok(g.top>=0&&g.bottom<=height+1&&g.statusTop>=0&&g.statusBottom<=g.top+1,'status/navigation '+width+' '+name);
+   }
+   await page.locator('.tabs [data-page="shop"]').tap();
+   assert.ok(await page.locator('#fullShopList .shopname').first().getAttribute('aria-label'));
+   assert.equal(await page.locator('#fullShopList .cost').first().getAttribute('inputmode'),'decimal');
+   assert.deepEqual(errors,[]);
+   await ctx.close();
+  }
+ }finally{await browser.close()}
+});
+test('AP2: real Chromium IndexedDB preserves large legacy journal across reload and refuses stale revision',{timeout:45000},async()=>{
+ const browser=await chromium.launch();
+ try{
+  const ctx=await browser.newContext({serviceWorkers:'block'});
+  await ctx.route('**/*',route=>route.request().url()===origin+'/'?route.fulfill({body:'<!doctype html><title>Isolated storage harness</title>',contentType:'text/html'}):route.abort());
+  const page=await ctx.newPage();await page.goto(origin+'/');
+  const source=readFileSync(join(root,'modernization/journal.js'),'utf8');
+  await page.addScriptTag({content:source});
+  const first=await page.evaluate(async()=>{
+    const db=await WMJournal.open(indexedDB,'test-browser-journal');
+    const state={year:2026,purchaseEntries:[{id:'p',receiptPhoto:'A'.repeat(2430000)}]};
+    const raw=JSON.stringify(state);
+    await db.importLegacy({'wm_backen_v2':raw,'wm_backen_year_2026':raw});
+    const old=await db.read(2026);
+    old.record.state.purchaseEntries[0].total=12.34;old.record.pending.push('offline');
+    const saved=await db.commit(2026,old.record,old.revision);
+    db.close();return {revision:saved.revision};
+  });
+  assert.equal(first.revision,2);
+  await page.reload();await page.addScriptTag({content:source});
+  const result=await page.evaluate(async()=>{
+    const db=await WMJournal.open(indexedDB,'test-browser-journal');
+    const saved=await db.read(2026);
+    let stale=false;try{await db.commit(2026,saved.record,1)}catch(e){stale=e.message==='WM_STALE_LOCAL_REVISION'}
+    const backup=await db.legacySnapshot();db.close();
+    return {revision:saved.revision,pending:saved.record.pending,photo:saved.record.state.purchaseEntries[0].receiptPhoto.length,amount:saved.record.state.purchaseEntries[0].total,stale,original:JSON.parse(backup.wm_backen_v2).purchaseEntries[0].total??null};
+  });
+  assert.deepEqual(result,{revision:2,pending:['offline'],photo:2430000,amount:12.34,stale:true,original:null});
+  await ctx.close();
+ }finally{await browser.close()}
+});
