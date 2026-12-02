@@ -5,7 +5,7 @@ const {chromium}=require('playwright-core');
 const {readFileSync}=require('node:fs');
 const {join}=require('node:path');
 const root=join(__dirname,'..'),origin='https://wm-modern-test.example';
-const files=new Set(['index.html','app1.txt','app2.txt','app3.txt','app4.txt','app5.txt','reservations-ui.txt','reservations.js','startup-checkpoint.js','style.css','modernization/journal.js']);
+const files=new Set(['index.html','app1.txt','app2.txt','app3.txt','app4.txt','app5.txt','reservations-ui.txt','reservations.js','startup-checkpoint.js','style.css','modernization/journal.js','modernization/delta-plan.js']);
 test('AP6: all six sections fit narrow mobile screens; controls and status remain accessible',{timeout:90000},async()=>{
  const browser=await chromium.launch();
  try{

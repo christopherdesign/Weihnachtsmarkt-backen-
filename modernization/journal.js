@@ -8,7 +8,8 @@
  function validate(record,year){
    if(!record||Number(record.state?.year)!==year||!Array.isArray(record.pending)||record.pending.some(id=>typeof id!=='string')||new Set(record.pending).size!==record.pending.length)
      throw Error('WM_INVALID_JOURNAL');
-   return clone(record);
+   // Persist the same JSON-compatible semantics used by export and the cloud.
+   return JSON.parse(JSON.stringify(record));
  }
  function open(indexedDB,name='wm-journal-v2'){
    return new Promise((resolve,reject)=>{
