@@ -527,3 +527,34 @@ test('AP4 client: use exact cloud baseline across upload/restart, gap fallback, 
  await reopened(`syncYear(${year})`);
  assert.equal(log.filter(x=>x[2]==='data,updated_at').length,1);assert.equal(record.cloudBase.revision,r5);assert.equal(record.pending.length,0);
 });
+
+test('Delta flag revoked during upload: retry ordinary CAS without losing pending journal',async()=>{
+ const delta=require('../modernization/delta-plan.js');
+ const w='00000000-0000-4000-8000-000000000001';
+ const r1='2026-11-16T18:47:45.000001+00:00',r2='2026-11-16T18:47:45.000002+00:00';
+ const initial={...backup,production:{cookie:2,horn:0,mixed:0},saleEntries:[],reservations:[],purchaseEntries:[{...backup.purchaseEntries[0],receiptPhoto:'A'.repeat(2430000),_updatedAt:r1}]};
+ let remote=structuredClone(initial),stamp=r1,record={state:initial,pending:[],cloudWorkspaceId:w,cloudRevision:r1,cloudBase:{revision:r1,data:initial}},rpc=0,patches=0;
+ const bridge={read:()=>structuredClone(record),years:()=>[year],error:()=>null,write:async data=>{record=JSON.parse(JSON.stringify(data));return record}};
+ const net=async(url,{method='GET',body}={})=>{
+   const u=new URL(url),select=u.searchParams.get('select');let result;
+   if(u.pathname.endsWith('/wm_get_year_delta_v1'))result={mode:'delta',updated_at:stamp,steps:[]};
+   else if(u.pathname.endsWith('/wm_apply_year_delta_v1')){
+     rpc++;assert.equal(record.pending.length,1);
+     return {ok:false,status:403,text:async()=>JSON.stringify({message:'WM_DELTA_DISABLED'})};
+   }else if(method==='PATCH'){
+     patches++;assert.equal(record.pending.length,1);assert.equal(u.searchParams.get('updated_at'),'eq.'+stamp);
+     remote=JSON.parse(body).data;stamp=r2;result=[{updated_at:stamp}];
+   }else if(select==='updated_at')result=[{updated_at:stamp}];
+   else if(select==='data,updated_at')result=[{data:remote,updated_at:stamp}];
+   else throw Error('unexpected '+u.pathname+' '+select);
+   return {ok:true,text:async()=>JSON.stringify(result)};
+ };
+ const p=phone(stored(),net,{WMJournalBridge:bridge,WMDelta:delta});
+ p("wmApprovedWorkspace=workspaceId();wmFeatures={workspace:workspaceId(),delta_upload:true,private_reservations:false}");
+ await p("s.purchaseEntries.push({id:'local-new',buyerKey:'neutral',total:11});save()");
+ assert.equal(record.pending.length,1);
+ await p(`syncYear(${year})`);
+ assert.equal(rpc,1);assert.equal(patches,1);assert.equal(record.pending.length,0);
+ assert.equal(record.cloudRevision,r2);assert.ok(remote.purchaseEntries.some(e=>e.id==='local-new'));
+ assert.equal(p("wmFeatures.delta_upload"),false);assert.equal(p("reservationsWritable()"),false);
+});

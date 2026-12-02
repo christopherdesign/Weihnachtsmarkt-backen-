@@ -652,7 +652,15 @@ async function syncYear(year,retryConflict=false){
          try{const x=WMDelta.plan(row.data,merged,acknowledged);if(x.deltaBytes<x.fullBytes)delta=x.payload}catch(_error){}
        }
        if(delta){
-         saved=await cloudRequest('rpc/wm_apply_year_delta_v1',{method:'POST',body:JSON.stringify({p_workspace:workspaceId(),p_year:year,p_base:acknowledged,p_delta:delta}),requireMember:true});
+         try{saved=await cloudRequest('rpc/wm_apply_year_delta_v1',{method:'POST',body:JSON.stringify({p_workspace:workspaceId(),p_year:year,p_base:acknowledged,p_delta:delta}),requireMember:true})}
+         catch(error){
+           let code;try{code=JSON.parse(error.detail).message}catch{}
+           // Server flag may be revoked after the previous capability read.
+           // Re-read and merge using the ordinary CAS path; never acknowledge
+           // the failed write or downgrade authentication on a generic error.
+           if(error.status===404||code==='WM_DELTA_DISABLED'){wmFeatures.delta_upload=false;continue}
+           throw error;
+         }
        }else saved=await cloudRequest(row?query+'&workspace_id=eq.'+encodeURIComponent(workspaceId())+'&year=eq.'+year+'&updated_at=eq.'+encodeURIComponent(acknowledged):query,{...options,method:row?'PATCH':'POST'});
      }catch(error){
        let code;try{code=JSON.parse(error.detail).message}catch{}
