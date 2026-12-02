@@ -75,7 +75,23 @@
      });
    }
    function legacySnapshot(){return tx([META],'readonly',(tr,done)=>{const r=tr.objectStore(META).get('legacy-v1');r.onsuccess=()=>done(r.result||null)})}
-   return {read,list,commit,importLegacy,legacySnapshot,close:()=>db.close()};
+   // Recovery never replaces or merges an existing database.
+   function restoreEmpty(bundle){
+     const verified=validateRecovery(bundle);
+     return tx([STORE,META],'readwrite',(tr,done,abort)=>{
+       const records=tr.objectStore(STORE),meta=tr.objectStore(META);
+       const years=records.count(),metadata=meta.count();
+       const start=()=>{
+         if(years.readyState!=='done'||metadata.readyState!=='done')return;
+         if(years.result!==0||metadata.result!==0)return abort(Error('WM_RECOVERY_TARGET_NOT_EMPTY'));
+         for(const row of verified.years)records.add(row,row.year);
+         meta.add(verified.legacySource,'legacy-v1');
+         done({restored:verified.years.length,pending:verified.years.reduce((n,row)=>n+row.record.pending.length,0)});
+       };
+       years.onsuccess=start;metadata.onsuccess=start;
+     });
+   }
+   return {read,list,commit,importLegacy,legacySnapshot,restoreEmpty,close:()=>db.close()};
  }
  function legacyPlan(entries){
    if(!entries||typeof entries!=='object'||Array.isArray(entries))throw Error('WM_INVALID_LEGACY_SOURCE');
@@ -95,6 +111,23 @@
    }
    for(const [key,raw] of Object.entries(legacy))if(!out[key])out[key]=validate({state:JSON.parse(raw),pending:[],cloudImportPending:true},Number(key));
    return out;
+ }
+ function validateRecovery(bundle){
+   if(!bundle||bundle.format!=='wm-indexeddb-journal-v2'||!Array.isArray(bundle.years)||bundle.years.length>81||!bundle.legacySource||typeof bundle.legacySource!=='object'||Array.isArray(bundle.legacySource))throw Error('WM_INVALID_RECOVERY');
+   const legacySource=Object.fromEntries(Object.entries(bundle.legacySource).sort(([a],[b])=>a<b?-1:a>b?1:0));
+   const legacyYears=legacyPlan(legacySource);
+   const seen=new Set(),years=bundle.years.map(row=>{
+     if(!row||!Number.isInteger(row.year)||!Number.isSafeInteger(row.revision)||row.revision<1)throw Error('WM_INVALID_RECOVERY_ROW');
+     const year=yearOf(row.year);
+     if(seen.has(year))throw Error('WM_DUPLICATE_RECOVERY_YEAR');
+     seen.add(year);
+     const record=validate(row.record,year);
+     if(record.pending.some(id=>!id))throw Error('WM_INVALID_RECOVERY_PENDING');
+     if(record.details!==undefined&&(record.details===null||typeof record.details!=='object'||Array.isArray(record.details)))throw Error('WM_INVALID_RECOVERY_DETAILS');
+     return {year,revision:row.revision,record};
+   }).sort((a,b)=>a.year-b.year);
+   if(Object.keys(legacyYears).some(year=>!seen.has(Number(year))))throw Error('WM_RECOVERY_YEAR_MISSING');
+   return {years,legacySource};
  }
  function captureLegacy(storage){
    const keys=[];
@@ -140,5 +173,5 @@
      };
    }catch(e){db.close();throw e}
  }
- return {open,legacyPlan,prepareBridge,captureLegacy};
+ return {open,legacyPlan,prepareBridge,captureLegacy,validateRecovery};
 });
