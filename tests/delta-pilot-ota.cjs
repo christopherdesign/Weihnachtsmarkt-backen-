@@ -1,7 +1,23 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const {chromium}=require('playwright-core');const {readFileSync}=require('node:fs');const {join}=require('node:path');
-const {plan}=require('../delta-plan.js');
+const {plan}=require('../mobile-releases/10.5.6-transition.5/delta-plan.js');
+const {createHash}=require('node:crypto');
+// Pin the verified immutable production package from main 1a43636, not the evolving 10.6.0 root.
+const releaseBlobs={
+  "app1.txt": "00f0aaf3972195e884c3028ff4d44ec40be4a6db",
+  "app2.txt": "b0b175b882dd8a9af650a635c31b057275e61018",
+  "app3.txt": "e0c840eb173aa125fb7728d0c869adfc8081f9cb",
+  "app4.txt": "4c04560eeeb1ec5cb1619eb5a3ec37af165fdc31",
+  "app5.txt": "8904b2214b3842526edfc39d215835e1273ae428",
+  "cloud-baseline.js": "777cf06024363cccdc758d80e88e16dc32071f05",
+  "delta-plan.js": "438a665fd204e15efd923077719c52e65f58f9d3",
+  "index.html": "3391600d8e905b8eb3441644e991542e349c31d4",
+  "reservations-ui.txt": "f535925f8d9fadf7f7a6874199c3225b8f0776e9",
+  "reservations.js": "85d8a40f946347498caa923e9d1eaf8c36374e37",
+  "startup-checkpoint.js": "b488a42d3ded04e14cc9f6556d7c65ab329db217",
+  "style.css": "b2817c44da6626bfb118038cda9dd356f392e4df"
+};
 const root=join(__dirname,'..'),origin='https://weihnachtsmarkt-backen.vercel.app',prefix='/mobile-releases/10.5.6-transition.5/',previous='/mobile-releases/10.5.6-transition.4/';
 const workspace='00000000-0000-4000-8000-000000000001',user='10000000-0000-4000-8000-000000000001';
 const year=new Date().getFullYear(),r1='2026-12-01T10:00:00.000001+00:00',r2='2026-12-01T10:00:00.000002+00:00',r3='2026-12-01T10:00:00.000003+00:00';
@@ -10,7 +26,8 @@ const record={state:initial,pending:[],cloudRevision:r1,cloudWorkspaceId:workspa
 const key='wm_backen_journal_v1_'+year,session={userId:user,accessToken:'synthetic-access',refreshToken:'synthetic-refresh',expiresAt:Date.now()+3600000};
 const files=['index.html','style.css','app1.txt','app2.txt','app3.txt','app4.txt','app5.txt','reservations.js','reservations-ui.txt','startup-checkpoint.js','delta-plan.js','cloud-baseline.js'];
 test('packaged Delta 1 OTA preserves old journal, receives delta on approved phone and full snapshot on unapproved phone',{timeout:90000},async()=>{
- for(const file of files)assert.deepEqual(readFileSync(join(root,prefix.slice(1),file)),readFileSync(join(root,file)),file);
+ assert.deepEqual(Object.keys(releaseBlobs).sort(),[...files].sort());
+ for(const file of files){const bytes=readFileSync(join(root,prefix.slice(1),file));const actual=createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex');assert.equal(actual,releaseBlobs[file],file)}
  const browser=await chromium.launch();
  try{
   for(const approved of [true,false]){

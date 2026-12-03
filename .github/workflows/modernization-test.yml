@@ -18,10 +18,14 @@ jobs:
           set -eu
           deps="$(mktemp -d)"
           trap 'rm -rf "$deps"' EXIT
-          npm install --prefix "$deps" --no-save --ignore-scripts --no-audit --no-fund @electric-sql/pglite@0.5.17 fake-indexeddb@6.2.4 playwright-core@1.61.1
+          npm install --prefix "$deps" --no-save --ignore-scripts --no-audit --no-fund @electric-sql/pglite@0.5.17 fake-indexeddb@6.2.4 playwright-core@1.61.1 pg@8.16.3 @embedded-postgres/linux-x64@17.12.0-beta.19
           export NODE_PATH="$deps/node_modules"
-          node --test tests/offline-journal.test.js tests/reservations.test.js tests/modernization.test.cjs tests/stock-guard.pg.cjs tests/auth-device-registry.pg.cjs tests/delta-upload.pg.cjs tests/target-cutover.pg.cjs tests/delta-download.pg.cjs
+          native="$deps/node_modules/@embedded-postgres/linux-x64"
+          node "$native/scripts/hydrate-symlinks.js"
+          export WM_PG_BIN="$native/native/bin"
+          export LD_LIBRARY_PATH="$native/native/lib"
+          node --test tests/offline-journal.test.js tests/reservations.test.js tests/modernization.test.cjs tests/stock-guard.pg.cjs tests/auth-device-registry.pg.cjs tests/delta-upload.pg.cjs tests/target-cutover.pg.cjs tests/delta-download.pg.cjs tests/stock-concurrency.pg.cjs
           node android-app/scripts/prepare-mobile-release.mjs 10.6.0
           bash -n android-app/direct-build/build-apk.sh
           node "$deps/node_modules/playwright-core/cli.js" install chromium --only-shell
-          node --test tests/modernization-ui.cjs tests/modernization-offline.cjs
+          node --test tests/modernization-ui.cjs tests/modernization-offline.cjs tests/device-reporting-ota.cjs tests/delta-pilot-cache.cjs tests/delta-pilot-ota.cjs

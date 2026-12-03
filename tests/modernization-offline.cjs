@@ -5,7 +5,14 @@ const {readFileSync}=require('node:fs');const {join}=require('node:path');
 const {createHash}=require('node:crypto');const {createServer}=require('node:http');
 const root=join(__dirname,'..'),prefix='/mobile-releases/10.6.0/';
 const assets=['index.html','style.css','app1.txt','app2.txt','app3.txt','app4.txt','app5.txt','reservations.js','reservations-ui.txt','startup-checkpoint.js','modernization/journal.js','modernization/delta-plan.js'];
-const manifest={version:'10.6.0',assets:Object.fromEntries(assets.map(f=>[f,createHash('sha256').update(readFileSync(join(root,f))).digest('hex')]))};
+const packageRoot=join(root,prefix.slice(1));
+const manifest=JSON.parse(readFileSync(join(packageRoot,'asset-manifest.json'),'utf8'));
+test('generated 10.6.0 package matches the source and all 12 advertised hashes',()=>{
+ assert.equal(manifest.version,'10.6.0');
+ assert.deepEqual(Object.keys(manifest.assets).sort(),[...assets].sort());
+ for(const f of assets){const bytes=readFileSync(join(packageRoot,f));assert.deepEqual(bytes,readFileSync(join(root,f)),f);assert.equal(createHash('sha256').update(bytes).digest('hex'),manifest.assets[f],f)}
+ assert.deepEqual(readFileSync(join(packageRoot,'service-worker.js')),readFileSync(join(root,'service-worker.js')));
+});
 test('AP8: verified static cache starts same release offline, preserves new IDB bookings; rejects a bad asset digest',{timeout:90000},async()=>{
  const browser=await chromium.launch();
  let bad=false;const server=createServer((req,res)=>{
@@ -17,7 +24,7 @@ test('AP8: verified static cache starts same release offline, preserves new IDB 
    }
    if(!assets.includes(file)&&file!=='service-worker.js'){res.writeHead(404);res.end();return}
    const mime=file.endsWith('.html')?'text/html':file.endsWith('.js')?'application/javascript':file.endsWith('.css')?'text/css':'text/plain';
-   res.writeHead(200,{'Content-Type':mime,'Cache-Control':'no-store'});res.end(readFileSync(join(root,file)));
+   res.writeHead(200,{'Content-Type':mime,'Cache-Control':'no-store'});res.end(readFileSync(join(packageRoot,file)));
  });
  try{
    await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
