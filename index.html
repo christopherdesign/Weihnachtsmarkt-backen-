@@ -68,6 +68,16 @@
 <script src="modernization/delta-plan.js?v=1060-dev"></script>
 <script>
 (async()=>{
+ // Old Android wrappers can fall back to app.local, a different booking store.
+ // Do not create a checkpoint or activate IDB on such a wrapper.
+ if(window.AndroidBridge){
+   let compatible=false;
+   try{compatible=typeof window.AndroidBridge.getNativeVersion==='function'&&Number(window.AndroidBridge.getNativeVersion())>=10600}catch(_error){}
+   if(!compatible){
+     document.querySelector('#updateSafetyMessage').textContent='Diese Version benötigt den sicheren Android-App-Unterbau. Es wurden keine Buchungen übernommen. Bitte die bisherige App weiterverwenden und keine App-Daten löschen.';
+     return;
+   }
+ }
  const activate=await window.WMStartupCheckpoint.prepare();
  const parts=await Promise.all(['app1.txt','app2.txt','app3.txt','app4.txt','app5.txt','reservations-ui.txt'].map(f=>fetch(f+'?v=work6').then(r=>{if(!r.ok)throw new Error(f);return r.text()})));
  const run=Function(parts.join('\n')+'\ninitCloud();');

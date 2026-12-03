@@ -10,6 +10,15 @@ ANDROID_JAR="$ANDROID_SDK_ROOT/platforms/android-36/android.jar"
 KEYSTORE="${ANDROID_DEBUG_KEYSTORE:?Use the original APK signing keystore}"
 EXPECTED_SIGNER="${WM_EXPECTED_SIGNER_SHA256:?Set verified original certificate SHA-256}"
 [[ -f "$KEYSTORE" ]] || { echo "Original keystore missing; refusing new signing identity"; exit 1; }
+[[ -x "$BUILD_TOOLS/apksigner" && -f "$ANDROID_JAR" ]] || { echo "Android SDK/build-tools missing"; exit 1; }
+EXPECTED_SIGNER="$(printf '%s' "$EXPECTED_SIGNER" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+[[ "$EXPECTED_SIGNER" =~ ^[0-9a-f]{64}$ ]] || { echo "Expected original certificate SHA-256 must be 64 hex characters"; exit 1; }
+# Compare the certificate of an independently obtained installed/original APK
+# before any new build. Never create or substitute a new signing identity.
+ORIGINAL_APK="${WM_ORIGINAL_APK:?Path to verified existing signed APK}"
+[[ -f "$ORIGINAL_APK" ]] || { echo "Original APK missing"; exit 1; }
+ORIGINAL_SIGNER=$("$BUILD_TOOLS/apksigner" verify --print-certs "$ORIGINAL_APK" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+[[ "$(printf '%s' "$ORIGINAL_SIGNER" | tr '[:upper:]' '[:lower:]')" == "$EXPECTED_SIGNER" ]] || { echo "Original APK certificate mismatch"; exit 1; }
 
 rm -rf "$BUILD_DIR"
 mkdir -p "$BUILD_DIR/compiled" "$BUILD_DIR/generated" "$BUILD_DIR/classes" "$BUILD_DIR/dex" "$BUILD_DIR/assets/www"

@@ -40,12 +40,13 @@ test('AP8: verified static cache starts same release offline, preserves new IDB 
    const record=await page.evaluate(()=>WMJournalBridge.read(new Date().getFullYear()));
    assert.equal(record.state.shopping[0].qty,1);
    await ctx.setOffline(true);
-   await page.reload();await page.locator('#updateSafetyStatus').waitFor({state:'hidden'});
-   assert.deepEqual(await page.evaluate(()=>WMJournalBridge.read(new Date().getFullYear())),record);
-   await page.locator('[data-page="shop"]').tap();
-   await page.locator('#fullShopList .shopitem [data-action="plus"]').first().tap();
-   await page.waitForFunction(()=>!document.documentElement.hasAttribute('data-journal-writing'));
-   assert.equal(await page.evaluate(()=>WMJournalBridge.read(new Date().getFullYear()).state.shopping[0].qty),2);
+   await page.close(); // Discard the renderer and all in-memory state, not just reload.
+   const restarted=await ctx.newPage();await restarted.goto(url);await restarted.locator('#updateSafetyStatus').waitFor({state:'hidden'});
+   assert.deepEqual(await restarted.evaluate(()=>WMJournalBridge.read(new Date().getFullYear())),record);
+   await restarted.locator('[data-page="shop"]').tap();
+   await restarted.locator('#fullShopList .shopitem [data-action="plus"]').first().tap();
+   await restarted.waitForFunction(()=>!document.documentElement.hasAttribute('data-journal-writing'));
+   assert.equal(await restarted.evaluate(()=>WMJournalBridge.read(new Date().getFullYear()).state.shopping[0].qty),2);
    await ctx.close();
    bad=true;const badCtx=await browser.newContext();const badPage=await badCtx.newPage();
    await badPage.goto(url);await badPage.locator('#updateSafetyStatus').waitFor({state:'hidden'});

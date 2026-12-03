@@ -83,7 +83,7 @@ test('AP2 integrated app: migrated large receipt, shopping booking, reload, year
       localStorage.setItem('wm_backen_journal_v1_'+prev,JSON.stringify({state:{year:prev,purchaseEntries:[{id:'older',total:7}]},pending:['old-offline'],details:{'old-offline':{at:'2025-11-01'}}}));
       localStorage.setItem('wm_synthetic_seeded','1');
     }
-    window.AndroidBridge={saveJson:(filename,json)=>{window.savedExport=JSON.parse(json)}};
+    window.AndroidBridge={getNativeVersion:()=>10600,saveJson:(filename,json)=>{window.savedExport=JSON.parse(json)}};
   },{year,prev,key,raw});
   await ctx.route('**/*',route=>{
     const u=new URL(route.request().url()),f=u.pathname==='/'?'index.html':u.pathname.slice(1);
@@ -155,5 +155,29 @@ test('AP2 recovery: real Chromium transaction restores complete exported years i
    });
    assert.deepEqual(result,{restored:{restored:2,pending:1},overwriteBlocked:true,match:true,legacyMatch:true,sourceUnchanged:true,photo:2430000});
    await ctx.close();
+ }finally{await browser.close()}
+});
+
+test('native preflight rejects old wrapper before any storage migration or booking startup',{timeout:45000},async()=>{
+ const browser=await chromium.launch();
+ try{
+  for(const nativeVersion of [null,10501]){
+   const ctx=await browser.newContext({serviceWorkers:'block'});
+   await ctx.addInitScript(v=>{
+     window.AndroidBridge=v===null?{}:{getNativeVersion:()=>v};
+     if(!localStorage.getItem('wm_backen_year_2026'))localStorage.setItem('wm_backen_year_2026',JSON.stringify({year:2026,production:{cookie:2}}));
+   },nativeVersion);
+   await ctx.route('**/*',route=>{
+     const u=new URL(route.request().url()),f=u.pathname==='/'?'index.html':u.pathname.slice(1);
+     if(u.origin!==origin||!files.has(f))return route.abort();
+     return route.fulfill({body:readFileSync(join(root,f)),contentType:f.endsWith('.html')?'text/html':f.endsWith('.js')?'application/javascript':f.endsWith('.css')?'text/css':'text/plain'});
+   });
+   const page=await ctx.newPage();await page.goto(origin+'/');
+   await page.locator('#updateSafetyMessage').filter({hasText:'sicheren Android-App-Unterbau'}).waitFor();
+   assert.equal(await page.locator('.tabs').isVisible(),false);
+   const state=await page.evaluate(async()=>({bridge:!!window.WMJournalBridge,databases:(await indexedDB.databases()).map(x=>x.name),keys:Object.keys(localStorage).sort(),raw:localStorage.getItem('wm_backen_year_2026')}));
+   assert.deepEqual(state,{bridge:false,databases:[],keys:['wm_backen_year_2026'],raw:JSON.stringify({year:2026,production:{cookie:2}})});
+   await ctx.close();
+  }
  }finally{await browser.close()}
 });

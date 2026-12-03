@@ -3,6 +3,11 @@ package de.roemer.weihnachtsmarktbacken;
 import android.app.Activity;
 import android.content.ContentValues;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.Signature;
+import java.util.HashSet;
+import java.util.Set;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.net.Uri;
@@ -159,6 +164,8 @@ public class MainActivity extends Activity {
                         if (isAllowedApkUrl(apkUrl)) downloadAndOfferApk(apkUrl, apkSha256);
                     }
                     if (nativeVersion > CURRENT_NATIVE_VERSION) return;
+                    String prior = getPreferences(MODE_PRIVATE).getString(RELEASE_URL_KEY, "");
+                    if (isAllowedReleaseUrl(prior) && compareReleaseUrls(releaseUrl, prior) < 0) return;
                     // Stage for next cold start, never navigate a running form.
                     getPreferences(MODE_PRIVATE).edit().putString(RELEASE_VERSION_KEY, version).putString(RELEASE_URL_KEY, releaseUrl).apply();
                 } catch (Exception ignored) {
@@ -173,7 +180,23 @@ public class MainActivity extends Activity {
     private boolean isAllowedReleaseUrl(String value) {
         if (value == null || value.isEmpty()) return false;
         Uri uri = Uri.parse(value);
-        return "https".equals(uri.getScheme()) && WEB_HOST.equals(uri.getHost()) && uri.getPort() == -1 && uri.getUserInfo() == null && uri.getQuery() == null && uri.getPath() != null && uri.getPath().matches("/mobile-releases/[0-9]+\\.[0-9]+\\.[0-9]+(?:-[a-zA-Z0-9.]+)?/index\\.html");
+        if (!"https".equals(uri.getScheme()) || !WEB_HOST.equals(uri.getHost()) || uri.getPort() != -1 || uri.getUserInfo() != null || uri.getQuery() != null || uri.getPath() == null) return false;
+        String path = uri.getPath();
+        if (!path.matches("/mobile-releases/[0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6}/index\\.html")) return false;
+        String[] parts = path.split("/")[2].split("\\.");
+        int major = Integer.parseInt(parts[0]), minor = Integer.parseInt(parts[1]);
+        // Never start old LocalStorage releases with this native wrapper.
+        return major > 10 || (major == 10 && minor >= 6);
+    }
+
+    private int compareReleaseUrls(String a, String b) {
+        String[] left = Uri.parse(a).getPath().split("/")[2].split("\\.");
+        String[] right = Uri.parse(b).getPath().split("/")[2].split("\\.");
+        for (int i = 0; i < 3; i++) {
+            int order = Integer.compare(Integer.parseInt(left[i]), Integer.parseInt(right[i]));
+            if (order != 0) return order;
+        }
+        return 0;
     }
 
     private boolean isAllowedApkUrl(String value) {
@@ -201,7 +224,7 @@ public class MainActivity extends Activity {
         } finally {
             download.disconnect();
         }
-        if (!sha256(apk).equalsIgnoreCase(expectedSha256)) {
+        if (!sha256(apk).equalsIgnoreCase(expectedSha256) || !isSameSignerUpgrade(apk)) {
             apk.delete();
             return;
         }
@@ -210,6 +233,40 @@ public class MainActivity extends Activity {
                 offerApkInstallation();
             }
         });
+    }
+
+    // A manifest hash is not a signing identity. Fail closed unless the
+    // APK belongs to this package, is newer and has the exact current signer set.
+    private boolean isSameSignerUpgrade(File apk) {
+        try {
+            PackageManager pm = getPackageManager();
+            int flags = Build.VERSION.SDK_INT >= 28 ? PackageManager.GET_SIGNING_CERTIFICATES : PackageManager.GET_SIGNATURES;
+            PackageInfo installed = pm.getPackageInfo(getPackageName(), flags);
+            PackageInfo candidate = pm.getPackageArchiveInfo(apk.getAbsolutePath(), flags);
+            if (candidate == null || !getPackageName().equals(candidate.packageName)) return false;
+            long oldVersion = Build.VERSION.SDK_INT >= 28 ? installed.getLongVersionCode() : installed.versionCode;
+            long newVersion = Build.VERSION.SDK_INT >= 28 ? candidate.getLongVersionCode() : candidate.versionCode;
+            if (newVersion <= oldVersion) return false;
+            Set<String> oldSigners = signerSet(installed), newSigners = signerSet(candidate);
+            return !oldSigners.isEmpty() && oldSigners.equals(newSigners);
+        } catch (Exception error) {
+            return false;
+        }
+    }
+
+    private Set<String> signerSet(PackageInfo info) throws Exception {
+        Signature[] signatures = Build.VERSION.SDK_INT >= 28
+            ? (info.signingInfo == null ? null : info.signingInfo.getApkContentsSigners()) : info.signatures;
+        Set<String> digests = new HashSet<>();
+        if (signatures != null) {
+            for (Signature signature : signatures) {
+                byte[] hash = MessageDigest.getInstance("SHA-256").digest(signature.toByteArray());
+                StringBuilder hex = new StringBuilder();
+                for (byte item : hash) hex.append(String.format("%02x", item));
+                digests.add(hex.toString());
+            }
+        }
+        return digests;
     }
 
     private String sha256(File file) throws Exception {
@@ -342,6 +399,9 @@ public class MainActivity extends Activity {
 
     public final class AndroidBridge {
         @JavascriptInterface
+        public int getNativeVersion() { return CURRENT_NATIVE_VERSION; }
+
+        @JavascriptInterface
         public void saveJson(String filename, String json) {
             runOnUiThread(new Runnable() {
                 @Override public void run() {
@@ -364,8 +424,8 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (webView != null && webView.canGoBack()) webView.goBack();
-        else super.onBackPressed();
+        // Never go back to a previously selected legacy document.
+        super.onBackPressed();
     }
 
     @Override
