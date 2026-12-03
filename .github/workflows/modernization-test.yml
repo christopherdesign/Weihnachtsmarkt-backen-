@@ -27,5 +27,6 @@ jobs:
           node --test tests/offline-journal.test.js tests/reservations.test.js tests/modernization.test.cjs tests/stock-guard.pg.cjs tests/auth-device-registry.pg.cjs tests/delta-upload.pg.cjs tests/target-cutover.pg.cjs tests/delta-download.pg.cjs tests/stock-concurrency.pg.cjs
           node android-app/scripts/prepare-mobile-release.mjs 10.6.0
           bash -n android-app/direct-build/build-apk.sh
+          ANDROID_SDK_ROOT="${ANDROID_HOME:?Runner Android SDK missing}" bash android-app/direct-build/build-apk.sh --compile-only
           node "$deps/node_modules/playwright-core/cli.js" install chromium --only-shell
           node --test tests/modernization-ui.cjs tests/modernization-offline.cjs tests/device-reporting-ota.cjs tests/delta-pilot-cache.cjs tests/delta-pilot-ota.cjs

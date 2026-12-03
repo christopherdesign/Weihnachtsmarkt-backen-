@@ -7,4 +7,4 @@
 5. Netz wieder aktivieren, erneut öffnen und einmalig synchronisieren. Prüfen: genau eine Buchung im Testbestand, keine Pending- oder Konfliktanzeige, kein unnötiger Volltransfer. Export und Wiederherstellung in getrenntem leerem Speicher prüfen.
 6. Erst nach dokumentierter nativer Abnahme, bestätigter Sicherung und ausdrücklicher Freigabe den produktiven v2-Kanal freigeben. Kein allgemeiner Vier-Geräte-Zwang; private Reservierungen separat. Keine Rückkehr zu einer älteren Buchungs-App nach IDB-Aktivierung ohne verifiziertes Recovery.
 
-Status: Originalschlüssel/Original-APK und echtes Android-Gerät nicht verfügbar. Browser-Simulation ersetzt diese Schritte nicht.
+Status: Original-APK und passender Keystore in der vorhandenen Dateibibliothek wiedergefunden; öffentlicher Zertifikatabgleich erfolgreich. Signierter neuer Build und echtes Android-Gerät noch nicht verifiziert. Browser-Simulation ersetzt diese Schritte nicht.
