@@ -11,5 +11,5 @@ setInterval(()=>{
 compareYear=Number(s.year)-1;
 renderYearSelectors();
 render();
-initCloud();
+// Startup synchronization runs after all modules have initialized.
 

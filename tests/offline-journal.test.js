@@ -234,9 +234,7 @@ test('sync has no idle polling, no clean write, and reuses acknowledged revision
  const stamp='2026-11-20T12:00:00Z';
  const observed=[];
  const net=async(url,{method='GET'}={})=>{
-   const u=new URL(url),select=u.searchParams.get('select');
-   if(u.pathname.endsWith('/wm_device_status'))return {ok:true,text:async()=>JSON.stringify([])};
-   observed.push([method,select]);
+   const select=new URL(url).searchParams.get('select');observed.push([method,select]);
    return {ok:true,text:async()=>JSON.stringify([select==='updated_at'?{updated_at:stamp}:{data:backup,updated_at:stamp}])};
  };
  const timerDelays=[];
@@ -245,11 +243,11 @@ test('sync has no idle polling, no clean write, and reuses acknowledged revision
  const p=phone(data,net,runtime);
  p(`writeLocal(s,[])`);
  await p('initCloud()');
- assert.deepEqual(observed,[['GET','updated_at'],['GET','data,updated_at']]);
+ assert.deepEqual(observed,[['GET','private_reservations,delta_upload'],['GET','updated_at'],['GET','data,updated_at']]);
  assert.deepEqual(timerDelays,[],'no periodic requests when idle');
  observed.length=0;
  await phone(data,net,runtime)('initCloud()');
- assert.deepEqual(observed,[['GET','updated_at']],'unchanged data is not downloaded after restart');
+ assert.deepEqual(observed,[['GET','private_reservations,delta_upload'],['GET','updated_at']],'only capability and revision metadata after restart; no year body');
  assert.deepEqual(timerDelays,[]);
 });
 test('quota errors do not poll; transient failures retry only pending work, with a cap',async()=>{
@@ -435,49 +433,128 @@ test('audit: a year import cannot silently move bookings to the active year or i
  assert.equal(p("s.year"),2026);
 });
 
-test('Delta 1: non-authoritative cache, delta pull/push, restart, gaps and old-client access',async()=>{
- const delta=require('../delta-plan.js');
- const w='00000000-0000-4000-8000-000000000001',user='10000000-0000-4000-8000-000000000001';
- const r1='2026-12-01T10:00:00.000001+00:00',r2='2026-12-01T10:00:00.000002+00:00',r3='2026-12-01T10:00:00.000003+00:00',r4='2026-12-01T10:00:00.000004+00:00';
+test('AP3: minimal device report requires authorization, contains no receipt data and deduplicates unchanged events',async()=>{
+ const p=phone(stored());
+ const out=await p(`(async()=>{
+  let authorized=false,rows=[],calls=[];
+  const authorize=async()=>{if(!authorized)throw Error('not approved');return {userId:'synthetic-member',accessToken:'synthetic-token'}};
+  const request=async(path,options,session)=>{
+   calls.push({path,body:options.body,method:options.method||'GET'});
+   if(session.userId!=='synthetic-member')throw Error('auth');
+   if(options.method==='POST')rows=[{user_id:'synthetic-member',device_id:'device'}];
+   return options.method?null:rows;
+  };
+  const rep=createDeviceReporter({authorize,request});
+  const fields={display_name:'Test',family_key:'family1',app_version:'10.6.0-dev',pending_count:1,conflict_count:0,receiptPhoto:'must-never-send',refreshToken:'secret'};
+  let refused=false;try{await rep.report('workspace','device',fields)}catch(e){refused=true}
+  const before=calls.length;authorized=true;
+  await rep.report('workspace','device',fields);
+  await rep.report('workspace','device',fields);
+  await rep.report('workspace','device',{...fields,pending_count:0});
+  return JSON.stringify({refused,before,calls});
+ })()`);
+ const data=JSON.parse(out);
+ assert.equal(data.refused,true);assert.equal(data.before,0);
+ assert.deepEqual(data.calls.map(c=>c.method),['GET','POST','GET','PATCH']);
+ assert.equal(data.calls[3].body.pending_count,0);
+ assert.ok(!JSON.stringify(data).includes('must-never-send'));
+ assert.ok(!JSON.stringify(data).includes('secret'));
+ assert.equal(data.calls[3].body.user_id,undefined);
+});
+test('AP5: historical overnight energy and explicit zero tariff remain stable after changing current settings',()=>{
+ const p=phone(stored());
+ const full=readFileSync(join(__dirname,'../app1.txt'),'utf8');
+ p(full.slice(full.indexOf('const isLegacyPurchase='),full.indexOf('function shopHTML(')));
+ const result=JSON.parse(p(`JSON.stringify((()=>{
+  const past={start:'23:30',end:'00:30',watts:2400,powerPrice:.25};
+  const settings={powerPrice:.6,energyConfig:{prices:{A:0},devices:[{running:true,startAt:Date.now()-3600000,watts:1000,family:'A'}]}};
+  return {minutes:logMinutes(past),kwh:energyLogKwh(past,settings),cost:energyLogCost(past,settings),current:flexibleRunningEnergyCost(settings),rate:rateOr(0,.25)};
+ })())`));
+ assert.deepEqual(result,{minutes:60,kwh:2.4,cost:.6,current:0,rate:0});
+});
+
+test('AP4 client: use exact cloud baseline across upload/restart, gap fallback, no clean full download or pending loss',async()=>{
+ const delta=require('../modernization/delta-plan.js');
+ const w='00000000-0000-4000-8000-000000000001';
+ const r1='2026-11-16T18:47:45.000001+00:00',r2='2026-11-16T18:47:45.000002+00:00',r3='2026-11-16T18:47:45.000003+00:00',r4='2026-11-16T18:47:45.000004+00:00';
  const initial={...backup,production:{cookie:2,horn:0,mixed:0},saleEntries:[],reservations:[],purchaseEntries:[{...backup.purchaseEntries[0],receiptPhoto:'A'.repeat(2430000),_updatedAt:r1}]};
- let remote=structuredClone(initial),stamp=r1,steps=[],log=[],gap=false,cache=null;
- const store=new Map([['wm_backen_workspace_id',w],['wm_backen_active_year',String(year)],['wm_backen_journal_v1_'+year,JSON.stringify({state:initial,pending:[],cloudWorkspaceId:w,cloudRevision:r1})]]);
- const baseline={read:async()=>cache,remember:async(_w,_u,_y,row)=>{cache={revision:row.updated_at,data:structuredClone(row.data)}}};
- function change(data,to){steps.push({from:stamp,to,patch:delta.plan(remote,data,stamp).payload});remote=structuredClone(data);stamp=to}
+ let remote=structuredClone(initial),stamp=r1,steps=[],log=[],gap=false,record={state:initial,pending:[],cloudWorkspaceId:w,cloudRevision:r1,cloudBase:{revision:r1,data:initial}};
+ const bridge={read:()=>structuredClone(record),years:()=>[year],error:()=>null,write:async data=>{record=JSON.parse(JSON.stringify(data));return record}};
+ function change(data,to){
+   steps.push({from:stamp,to,patch:delta.plan(remote,data,stamp).payload});
+   remote=structuredClone(data);stamp=to;
+ }
  const net=async(url,{method='GET',body}={})=>{
-   const u=new URL(url),select=u.searchParams.get('select');log.push([method,u.pathname,select,(body||'').length]);
+   const u=new URL(url),select=u.searchParams.get('select');log.push([method,u.pathname,select]);
    let result;
    if(u.pathname.endsWith('/wm_get_year_delta_v1')){
      const {p_base}=JSON.parse(body);
      result=gap?{mode:'full_required'}:{mode:'delta',updated_at:stamp,steps:steps.filter(x=>delta.revision(x.from)>=delta.revision(p_base))};
    }else if(u.pathname.endsWith('/wm_apply_year_delta_v1')){
-     const {p_base,p_delta}=JSON.parse(body);assert.equal(p_base,stamp);change(delta.apply(remote,p_delta,stamp),r3);result=[{updated_at:stamp}];
+     const {p_base,p_delta}=JSON.parse(body);
+     assert.equal(p_base,stamp);change(delta.apply(remote,p_delta,stamp),r3);result=[{updated_at:stamp}];
    }else if(select==='updated_at')result=[{updated_at:stamp}];
    else if(select==='data,updated_at')result=[{data:remote,updated_at:stamp}];
    else throw Error('unexpected '+u.pathname+' '+select);
    return {ok:true,text:async()=>JSON.stringify(result)};
  };
  const create=()=>{
-   const p=phone(store,net,{WMDelta:delta,WMCloudBaseline:{create:()=>baseline}});
-   p(`wmApprovedWorkspace=workspaceId();wmDeltaFeatures={workspace:workspaceId(),user:'${user}',enabled:true}`);return p;
+   const p=phone(stored(),net,{WMJournalBridge:bridge,WMDelta:delta});
+   p(`wmApprovedWorkspace=workspaceId();wmFeatures={workspace:workspaceId(),delta_upload:true,private_reservations:true}`);
+   return p;
  };
- const read=()=>JSON.parse(store.get('wm_backen_journal_v1_'+year));
  const p=create();
  change({...remote,purchaseEntries:[{...remote.purchaseEntries[0],total:7,_updatedAt:r2}]},r2);
  await p(`syncYear(${year})`);
- assert.equal(cache.revision,r2);assert.equal(read().state.purchaseEntries[0].total,7);
- assert.ok(log.some(x=>x[2]==='data,updated_at'));
- log=[];add(p,'local-new');assert.equal(read().pending.length,1);
+ assert.equal(record.cloudBase.revision,r2);assert.equal(record.state.purchaseEntries[0].total,7);
+ assert.ok(log.some(x=>x[1].endsWith('/wm_get_year_delta_v1')));assert.ok(!log.some(x=>x[2]==='data,updated_at'));
+ log=[];
+ await p("s.purchaseEntries.push({id:'local-new',buyerKey:'neutral',total:11});save()");
+ assert.equal(record.pending.length,1);
  await p(`syncYear(${year})`);
- assert.equal(read().pending.length,0);assert.equal(read().cloudRevision,r3);assert.equal(cache.revision,r2);
- assert.ok(log.some(x=>x[1].endsWith('/wm_apply_year_delta_v1')&&x[3]<10000));assert.ok(!log.some(x=>x[2]==='data,updated_at'));
- log=[];const reopened=create();await reopened(`syncYear(${year})`);assert.deepEqual(log.map(x=>x[2]),['updated_at']);
+ assert.equal(record.pending.length,0);assert.equal(record.cloudRevision,r3);assert.equal(record.cloudBase.revision,r2);
+ assert.ok(log.some(x=>x[1].endsWith('/wm_apply_year_delta_v1')));assert.ok(!log.some(x=>x[2]==='data,updated_at'));
+ log=[];
+ const reopened=create();await reopened(`syncYear(${year})`);
+ assert.deepEqual(log.map(x=>x[2]),['updated_at']);
  change({...remote,purchaseEntries:[...remote.purchaseEntries,{id:'remote-new',total:5,_updatedAt:r4}]},r4);
  log=[];await reopened(`syncYear(${year})`);
- assert.ok(read().state.purchaseEntries.some(e=>e.id==='local-new'));assert.ok(read().state.purchaseEntries.some(e=>e.id==='remote-new'));
- assert.equal(read().state.purchaseEntries.find(e=>e.id==='existing').receiptPhoto.length,2430000);
+ assert.equal(record.cloudBase.revision,r4);assert.ok(record.state.purchaseEntries.some(e=>e.id==='local-new'));assert.ok(record.state.purchaseEntries.some(e=>e.id==='remote-new'));
+ assert.equal(record.state.purchaseEntries.find(e=>e.id==='existing').receiptPhoto.length,2430000);
  assert.ok(!log.some(x=>x[2]==='data,updated_at'));
- gap=true;const r5='2026-12-01T10:00:00.000005+00:00';change({...remote,note:'gap'},r5);log=[];
- await reopened(`syncYear(${year})`);assert.equal(log.filter(x=>x[2]==='data,updated_at').length,1);assert.equal(read().pending.length,0);
- assert.equal(reopened('reservationsWritable()'),false);
+ gap=true;const r5='2026-11-16T18:47:45.000005+00:00';
+ change({...remote,note:'gap'},r5);log=[];
+ await reopened(`syncYear(${year})`);
+ assert.equal(log.filter(x=>x[2]==='data,updated_at').length,1);assert.equal(record.cloudBase.revision,r5);assert.equal(record.pending.length,0);
+});
+
+test('Delta flag revoked during upload: retry ordinary CAS without losing pending journal',async()=>{
+ const delta=require('../modernization/delta-plan.js');
+ const w='00000000-0000-4000-8000-000000000001';
+ const r1='2026-11-16T18:47:45.000001+00:00',r2='2026-11-16T18:47:45.000002+00:00';
+ const initial={...backup,production:{cookie:2,horn:0,mixed:0},saleEntries:[],reservations:[],purchaseEntries:[{...backup.purchaseEntries[0],receiptPhoto:'A'.repeat(2430000),_updatedAt:r1}]};
+ let remote=structuredClone(initial),stamp=r1,record={state:initial,pending:[],cloudWorkspaceId:w,cloudRevision:r1,cloudBase:{revision:r1,data:initial}},rpc=0,patches=0;
+ const bridge={read:()=>structuredClone(record),years:()=>[year],error:()=>null,write:async data=>{record=JSON.parse(JSON.stringify(data));return record}};
+ const net=async(url,{method='GET',body}={})=>{
+   const u=new URL(url),select=u.searchParams.get('select');let result;
+   if(u.pathname.endsWith('/wm_get_year_delta_v1'))result={mode:'delta',updated_at:stamp,steps:[]};
+   else if(u.pathname.endsWith('/wm_apply_year_delta_v1')){
+     rpc++;assert.equal(record.pending.length,1);
+     return {ok:false,status:403,text:async()=>JSON.stringify({message:'WM_DELTA_DISABLED'})};
+   }else if(method==='PATCH'){
+     patches++;assert.equal(record.pending.length,1);assert.equal(u.searchParams.get('updated_at'),'eq.'+stamp);
+     remote=JSON.parse(body).data;stamp=r2;result=[{updated_at:stamp}];
+   }else if(select==='updated_at')result=[{updated_at:stamp}];
+   else if(select==='data,updated_at')result=[{data:remote,updated_at:stamp}];
+   else throw Error('unexpected '+u.pathname+' '+select);
+   return {ok:true,text:async()=>JSON.stringify(result)};
+ };
+ const p=phone(stored(),net,{WMJournalBridge:bridge,WMDelta:delta});
+ p("wmApprovedWorkspace=workspaceId();wmFeatures={workspace:workspaceId(),delta_upload:true,private_reservations:false}");
+ await p("s.purchaseEntries.push({id:'local-new',buyerKey:'neutral',total:11});save()");
+ assert.equal(record.pending.length,1);
+ await p(`syncYear(${year})`);
+ assert.equal(rpc,1);assert.equal(patches,1);assert.equal(record.pending.length,0);
+ assert.equal(record.cloudRevision,r2);assert.ok(remote.purchaseEntries.some(e=>e.id==='local-new'));
+ assert.equal(p("wmFeatures.delta_upload"),false);assert.equal(p("reservationsWritable()"),false);
 });

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#8e1f2d">
-<title>Weihnachtsmarkt Backen · V10.5.6 – Übergangsbetrieb (Delta 1)</title>
+<title>Weihnachtsmarkt Backen · V10.6.0 – Entwicklungsstand</title>
 <link rel="stylesheet" href="style.css?v=1056-ui2">
 </head>
 <body data-update-pending>
@@ -60,26 +60,62 @@
  <div class="card"><h2>➕ Energie nachtragen</h2><div class="muted">Falls die Stoppuhr einmal nicht genutzt wurde, kann eine Laufzeit minutengenau nachgetragen werden.</div><div class="row" style="margin-top:10px"><div class="c3 sm6"><label>Gerät</label><select id="logDevice"><option value="oven">Backofen</option><option value="iron">Hörncheneisen</option><option value="machine">Küchenmaschine</option><option value="stove">Herd</option></select></div><div class="c3 sm6"><label>Datum</label><input id="logDate" type="date"></div><div class="c2 sm6"><label>Startzeit</label><input id="logStart" type="time"></div><div class="c2 sm6"><label>Endzeit</label><input id="logEnd" type="time"></div><div class="c2 sm6" id="logIronCountWrap"><label>Anzahl Eisen</label><select id="logIronCount"></select></div><div class="c12"><button class="primary" id="addEnergyLog">+ Energiezeit eintragen</button></div></div><div class="sep"></div><div id="energyLogList"></div></div></div></section>
 <section class="page" id="settings"><div class="grid"><div class="card"><h2>⚙️ Einstellungen</h2><div class="yearbar"><div><label>Aktives Abrechnungsjahr</label><select id="activeYearSelect"></select></div><div><label>Vergleichsjahr im Dashboard</label><select id="compareYearSelect"></select></div></div><div class="sep"></div><div class="row"><div class="c4 sm12"><label>Jahr</label><input id="year" type="number" readonly></div><div class="c4 sm12"><label>Familie 1</label><input id="family1"></div><div class="c4 sm12"><label>Familie 2</label><input id="family2"></div><div class="legacy-energy-setting"><label>Strom €/kWh</label><input id="powerPrice" type="number" step=".001"></div></div><div class="sep legacy-energy-setting"></div><h3 class="legacy-energy-setting">Geräteleistung</h3><div class="row legacy-energy-setting"><div><label>🔥 Backofen (W)</label><input id="settingOvenWatts" type="number" min="0" step="1"></div><div><label>🧇 Je Hörncheneisen (W)</label><input id="settingIronWatts" type="number" min="0" step="1"></div><div><label>🥣 Küchenmaschine (W)</label><input id="settingMachineWatts" type="number" min="0" step="1"></div><div><label>🍳 Herd (W)</label><input id="settingStoveWatts" type="number" min="0" step="1"></div></div><div class="sep"></div><h3>Verkaufspreise je Eimer</h3><div class="row"><div class="c4 sm12"><label>🍪 Kekse (€)</label><input id="settingCookiePrice" type="number" step=".01" min="0"></div><div class="c4 sm12"><label>🧇 Hörnchen (€)</label><input id="settingHornPrice" type="number" step=".01" min="0"></div><div class="c4 sm12"><label>🍪🍫 ½/½ mit Schokolade (€)</label><input id="settingMixedPrice" type="number" step=".01" min="0"></div></div></div><div class="card"><h2>📱 Synchronisierung</h2><div class="syncpanel"><strong>Gemeinsamer Datenbestand</strong><p class="muted">Alle vier Handys werden automatisch mit demselben Arbeitsbereich verbunden. Eine manuelle Zuordnung ist nicht mehr erforderlich.</p><div class="actions"><button class="primary" id="copySyncLink" type="button">Freigabelink kopieren</button></div><div class="pill">Status: <span id="cloudStatus">Verbindung wird aufgebaut …</span></div><p class="muted" id="syncShareHint"></p></div></div><div class="card"><div class="actions"><button class="secondary" id="exportBtn">Daten sichern</button><details class="note"><summary>Gerätediagnose – dieses Handy</summary><p>Die Werte gelten nur für dieses Gerät. Andere Handys sind ohne ihren letzten bestätigten Bericht nicht vergleichbar.</p>
 <div class="row"><div class="c6 sm12"><label>Gerätename</label><input id="deviceDiagName" maxlength="60" placeholder="z. B. Küche"></div><div class="c6 sm12"><label>Familienzuordnung</label><select id="deviceDiagFamily"><option value="">Nicht zugeordnet</option><option value="family1">Familie 1 (Römer)</option><option value="family2">Familie 2 (Rusche)</option></select></div></div>
-<p>Version: <span id="deviceDiagVersion"></span><br>Cloud-Kontakt: <span id="deviceDiagContact"></span><br>Letzter bestätigter Abgleich: <span id="deviceDiagAck"></span><br><span id="deviceDiagStatus"></span></p></details><div class="sep"></div><h3>Gemeinsame Geräteübersicht</h3><p class="muted">Nur freigegebene Geräteberichte, keine Buchungen oder Belegfotos.</p><button class="secondary" id="reportDeviceBtn" type="button">Gerätestatus melden</button><p class="muted" id="deviceReportResult" aria-live="polite"></p><button class="secondary" id="refreshDeviceReports" type="button">Geräteberichte abrufen</button><div id="deviceReports" aria-live="polite">Noch nicht abgerufen.</div><div class="sep"></div><p>Einmalige Gerätefreigabe (kein Passwort). Nur privat an die zuständige Person weitergeben: <span id="deviceApprovalId"></span></p><button class="secondary" id="enrollDeviceBtn" type="button">Dieses Handy einmalig registrieren</button><button class="secondary" id="syncNowBtn" type="button">Jetzt abgleichen</button><button class="secondary" id="exportCheckpointBtn" type="button">Sicherung vor dem Update exportieren</button><button class="secondary" id="exportDeviceBtn" type="button">Alle Jahre &amp; Offline-Journal sichern</button><button class="secondary" id="importBtn">Sicherung einlesen</button><button class="danger" id="resetAll">Alles löschen</button></div><input type="file" id="importFile" accept=".json" style="display:none"></div></div></section>
-</main><footer>V10.5.6 – Übergangsbetrieb (Delta 1) · Gemeinsamer Datenbestand für alle vier Handys.</footer></div>
+<p>Version: <span id="deviceDiagVersion"></span><br>Cloud-Kontakt: <span id="deviceDiagContact"></span><br>Letzter bestätigter Abgleich: <span id="deviceDiagAck"></span><br><span id="deviceDiagStatus"></span></p></details><div class="sep"></div><h3>Gemeinsame Geräteübersicht</h3><p class="muted">Nur freigegebene Geräteberichte, keine Buchungen oder Belegfotos.</p><button class="secondary" id="reportDeviceBtn" type="button">Gerätestatus melden</button><p class="muted" id="deviceReportResult" aria-live="polite"></p><button class="secondary" id="refreshDeviceReports" type="button">Geräteberichte abrufen</button><div id="deviceReports" aria-live="polite">Noch nicht abgerufen.</div><p class="muted" id="offlineBundleStatus">Offline-App-Paket noch nicht bestätigt.</p><div class="sep"></div><p>Einmalige Gerätefreigabe (kein Passwort). Nur privat an die zuständige Person weitergeben: <span id="deviceApprovalId"></span></p><button class="secondary" id="enrollDeviceBtn" type="button">Dieses Handy einmalig registrieren</button><button class="secondary" id="syncNowBtn" type="button">Jetzt abgleichen</button><button class="secondary" id="exportCheckpointBtn" type="button">Sicherung vor dem Update exportieren</button><button class="secondary" id="exportDeviceBtn" type="button">Alle Jahre &amp; Offline-Journal sichern</button><button class="secondary" id="importBtn">Sicherung einlesen</button><button class="danger" id="resetAll">Alles löschen</button></div><input type="file" id="importFile" accept=".json" style="display:none"></div></div></section>
+</main><footer>V10.6.0 – Entwicklungsstand · Gemeinsamer Datenbestand für alle vier Handys.</footer></div>
 <script src="reservations.js?v=work5"></script>
 <script src="startup-checkpoint.js?v=work6"></script>
-<script src="delta-plan.js?v=1"></script>
-<script src="cloud-baseline.js?v=1"></script>
+<script src="modernization/journal.js?v=1060-dev"></script>
+<script src="modernization/delta-plan.js?v=1060-dev"></script>
 <script>
 (async()=>{
+ // Old Android wrappers can fall back to app.local, a different booking store.
+ // Do not create a checkpoint or activate IDB on such a wrapper.
+ if(window.AndroidBridge){
+   let compatible=false;
+   try{compatible=typeof window.AndroidBridge.getNativeVersion==='function'&&Number(window.AndroidBridge.getNativeVersion())>=10600}catch(_error){}
+   if(!compatible){
+     document.querySelector('#updateSafetyMessage').textContent='Diese Version benötigt den sicheren Android-App-Unterbau. Es wurden keine Buchungen übernommen. Bitte die bisherige App weiterverwenden und keine App-Daten löschen.';
+     return;
+   }
+ }
  const activate=await window.WMStartupCheckpoint.prepare();
  const parts=await Promise.all(['app1.txt','app2.txt','app3.txt','app4.txt','app5.txt','reservations-ui.txt'].map(f=>fetch(f+'?v=work6').then(r=>{if(!r.ok)throw new Error(f);return r.text()})));
- const run=Function(parts.join('\n'));
+ const run=Function(parts.join('\n')+'\ninitCloud();');
  activate();
- window.WMStartupCheckpoint.compactIdenticalLegacyCopies();
+ window.WMJournalBridge=await window.WMJournal.prepareBridge(indexedDB,localStorage);
+ const blockWhileWriting=event=>{
+   if(!document.documentElement.hasAttribute('data-journal-writing'))return;
+   if(event.cancelable)event.preventDefault();event.stopImmediatePropagation();
+ };
+ for(const name of ['pointerdown','click','keydown','beforeinput','input','change','submit'])document.addEventListener(name,blockWhileWriting,true);
+ window.addEventListener('unhandledrejection',event=>{
+   if(window.WMJournalBridge?.error()){
+     event.preventDefault();document.getElementById('syncLabel').textContent='Speicherfehler – Änderung nicht gespeichert. Bitte sichern.';
+   }
+ });
  run();
  document.querySelector('#updateSafetyStatus').hidden=true;
  document.body.removeAttribute('data-update-pending');
+ if(navigator.serviceWorker&&/^\/mobile-releases\/\d+\.\d+\.\d+\/index\.html$/.test(location.pathname)){
+   const status=document.getElementById('offlineBundleStatus');
+   const ready=()=>{if(navigator.serviceWorker.controller)status.textContent='Offline-App-Paket verfügbar.'};
+   ready();navigator.serviceWorker.addEventListener('controllerchange',ready);
+   navigator.serviceWorker.register('service-worker.js').then(()=>navigator.serviceWorker.ready).then(ready).catch(()=>{if(!navigator.serviceWorker.controller)status.textContent='Offline-App-Paket noch nicht gesichert – bitte online erneut öffnen.'});
+ }
 })().catch(error=>{
- document.querySelector('#updateSafetyMessage').textContent='Das Update konnte nicht sicher gestartet werden. Die bisherige Version bleibt verfügbar. Bitte keine App-Daten löschen.';
- const fallback=document.querySelector('#previousRelease');
- fallback.href='/mobile-releases/10.5.6-transition.4/index.html'+location.hash;fallback.hidden=false;
+ document.querySelector('#updateSafetyMessage').textContent='Das Journal konnte nicht sicher geöffnet werden. Bitte keine App-Daten löschen oder ältere Version starten. Die vorhandenen Daten bleiben erhalten.';
+ document.querySelector('#previousRelease').hidden=true;
+ const current=document.createElement('button');current.type='button';current.textContent='Aktuelles IndexedDB-Journal exportieren';
+ current.onclick=async()=>{
+   try{
+     const db=await window.WMJournal.open(indexedDB);
+     let data;try{data={format:'wm-indexeddb-journal-v2',exportedAt:new Date().toISOString(),years:await db.list(),legacySource:await db.legacySnapshot()}}finally{db.close()}
+     const json=JSON.stringify(data),filename='weihnachtsmarkt-indexeddb-recovery.json';
+     if(window.AndroidBridge?.saveJson){window.AndroidBridge.saveJson(filename,json);return}
+     const url=URL.createObjectURL(new Blob([json],{type:'application/json'})),link=document.createElement('a');link.href=url;link.download=filename;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+   }catch(_error){alert('Journal konnte nicht exportiert werden. Bitte keine App-Daten löschen.')}
+ };
+ document.querySelector('#updateSafetyStatus').append(current);
  window.WMStartupCheckpoint?.exportCopy().then(()=>{
    const recovery=document.querySelector('#recoverCheckpoint');recovery.hidden=false;
    recovery.onclick=()=>window.WMStartupCheckpoint.downloadCopy().catch(()=>alert('Sicherung konnte nicht exportiert werden.'));
