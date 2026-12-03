@@ -46,6 +46,15 @@ java -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -bootclasspath
 zip -q -j "$BUILD_DIR/app-unsigned.apk" "$BUILD_DIR/dex/classes.dex"
 "$BUILD_TOOLS/zipalign" -f -p 4 "$BUILD_DIR/app-unsigned.apk" "$BUILD_DIR/app-aligned.apk"
 if $COMPILE_ONLY; then
+  if [[ -n "${WM_UNSIGNED_OUTPUT_DIR:-}" ]]; then
+    # Export an unsigned, aligned candidate to a dedicated scratch directory.
+    # No signing material is read, written or passed into CI.
+    mkdir -p "$WM_UNSIGNED_OUTPUT_DIR"
+    cp "$BUILD_DIR/app-aligned.apk" "$WM_UNSIGNED_OUTPUT_DIR/candidate-unsigned.apk"
+    cp "$BUILD_TOOLS/lib/apksigner.jar" "$WM_UNSIGNED_OUTPUT_DIR/apksigner.jar"
+    git -C "$PROJECT_DIR" rev-parse HEAD > "$WM_UNSIGNED_OUTPUT_DIR/source-commit.txt"
+    (cd "$WM_UNSIGNED_OUTPUT_DIR" && sha256sum candidate-unsigned.apk apksigner.jar source-commit.txt > SHA256SUMS)
+  fi
   echo "Native resources, Java and DEX compiled successfully (unsigned, not published)."
   exit 0
 fi
