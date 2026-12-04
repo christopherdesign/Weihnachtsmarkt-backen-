@@ -1,0 +1,17 @@
+{
+  "version": "10.6.0",
+  "assets": {
+    "index.html": "4188473e3c39d04e97453878a9ccfede19a8d6f473430594fd68efccb2e92e83",
+    "style.css": "5fb1da67dc46abc7b87f28acbb92f22e44f869d016a1b10249ac26d5b17baae7",
+    "app1.txt": "6db5a6154144cfb6babe82cad4dc09f08a2cfb90f09dd7172b6b669f305019f2",
+    "app2.txt": "308df05e264808210de29be1919d4d7e431e85db8588649e8ab481132a07b593",
+    "app3.txt": "3828263fea54a23b0a73c1e225e683915803f9eead66323f3fe641b3e0417b4d",
+    "app4.txt": "356b82f49c6df9d78f1c623dea64ede272cd9276833b53045080721a09443577",
+    "app5.txt": "a69fa7722aa40d0b122df551a504208bb5980a33492d25b0439d42897c3adcfd",
+    "startup-checkpoint.js": "d52749348862c79c3660ab5ca8da2f3fd19c849fde878f94e8789de4bbb4eda8",
+    "reservations.js": "3e9291819f9a6acf52a0f9a1c783de7b3669cc2701fc6151724e0d20c7db438e",
+    "reservations-ui.txt": "a97e75afd934b78c20077dd8a09a26c8c6b991cce54d08e0c3921cd55c71dc42",
+    "modernization/journal.js": "62c70794765189712498bd1abe992c3049bd3a98f6bb1b90c9844033a42b2cb6",
+    "modernization/delta-plan.js": "3925461eaf9d9e9ba2f8619dc815358199822f1eac80b886d25e27e550cb9080"
+  }
+}
