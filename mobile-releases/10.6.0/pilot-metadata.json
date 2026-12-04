@@ -1,0 +1,11 @@
+{
+  "version": "10.6.0",
+  "sourceCommit": "7b92209ed724a262f6dd3772101cc1cb9a382be9",
+  "ciMergeCommit": "e34f3f6f096d6798819323f6a93cb9f1099be306",
+  "ciRun": 47150020183,
+  "apkSha256": "66d53ef0cee97747d59eaa136ebcbba1ce3c22b013b0e5274fbeaf924f7c32e8",
+  "signerSha256": "9484b3bbc1d297b3af52828ce39e3edb9f3abaa65bc88e7676f5db4d9a929282",
+  "serviceWorkerSha256": "20e656fc75cc0bdc0b210a7d5b1cee0e49d73e1e76bda7568397fb995b91ded9",
+  "indexChanges": "Production-browser gate and explicit test-candidate title; all other source assets identical",
+  "status": "staged-only"
+}
